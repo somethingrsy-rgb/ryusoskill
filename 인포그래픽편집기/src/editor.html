@@ -73,6 +73,7 @@ progress{width:100%}
  <button id="open" class="primary">그림 열기</button>
  <span id="pageBar" style="display:none;align-items:center;gap:4px"><button id="pgPrev">◀</button><select id="pgSel" style="padding:5px;border-radius:7px"></select><button id="pgNext">▶</button></span>
  <select id="txtMode" title="글자를 어떻게 처리할지 (바꾼 뒤 ‘다시 분석’)"><option value="auto">글자: 수정 가능 (자동)</option><option value="keep">글자: 원본 그대로 (그림)</option></select>
+ <button id="undoBtn" disabled title="실행 취소 (Ctrl+Z)">↶ 실행 취소</button><button id="redoBtn" disabled title="다시 실행 (Ctrl+Y)">↷</button>
  <button id="analyze" disabled>다시 분석</button>
  <label>글자 신뢰도 <input id="conf" type="range" min="20" max="90" value="65"><span id="confV">65</span></label>
  <label>분리 민감도 <input id="tol" type="range" min="6" max="40" value="18"><span id="tolV">18</span></label>
@@ -192,8 +193,9 @@ for(const id of ['conf','tol','gap'])$(id).oninput=e=>$(id+'V').textContent=e.ta
 /* ---------- 분석 ---------- */
 $('analyze').onclick=()=>runAnalysis();
 $('more').onclick=()=>document.querySelector('header').classList.toggle('open');
-function setBusy(b){busy=b;for(const id of ['pgPrev','pgNext','pgSel'])if($(id))$(id).disabled=b;for(const id of ['open','analyze','tCut','tOcr','splitAll','addText','copyAll','dlPng','dlHtml'])$(id).disabled=b||(id!=='open'&&!src);}
-async function runAnalysis(){
+function setBusy(b){busy=b;if(typeof undoUi==='function')undoUi();for(const id of ['pgPrev','pgNext','pgSel'])if($(id))$(id).disabled=b;for(const id of ['open','analyze','tCut','tOcr','splitAll','addText','copyAll','dlPng','dlHtml'])$(id).disabled=b||(id!=='open'&&!src);}
+async function runAnalysis(){await runAnalysis0();undoReset();}
+async function runAnalysis0(){
  if((!src&&!(docInfo&&docInfo.kind==='pptx'))||busy)return;setBusy(true);clearItems();
  try{
   if(docInfo&&docInfo.kind==='pptx'){msg('슬라이드를 분리하는 중…');await loadPptxSlide(docInfo.cur);setBusy(false);return;}
@@ -809,6 +811,7 @@ function cutFromPiece(pc,a,b,c,d){
  const cw=pc.canvas.width,ch=pc.canvas.height,sx=cw/pc.w,sy=ch/pc.h;
  const ax=Math.max(0,Math.round((a-pc.x)*sx)),ay=Math.max(0,Math.round((b-pc.y)*sy)),bx=Math.min(cw,Math.round((c-pc.x)*sx)),by=Math.min(ch,Math.round((d-pc.y)*sy));
  if(bx-ax<3||by-ay<3)return false;
+ cvCache.delete(pc.canvas);
  const cx=pc.canvas.getContext('2d'),id=cx.getImageData(ax,ay,bx-ax,by-ay),rw=bx-ax,rh=by-ay;
  let x0=rw,y0=rh,x1=-1,y1=-1;
  for(let y=0;y<rh;y++)for(let x=0;x<rw;x++)if(id.data[(y*rw+x)*4+3]>0){if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;}
@@ -976,6 +979,58 @@ window.addEventListener('keydown',e=>{
 document.addEventListener('copy',e=>{
  if(!sel||(e.target.closest&&e.target.closest('input,textarea,select'))||document.activeElement?.isContentEditable)return;
  e.preventDefault();copySel();
+});
+/* ---------- 실행 취소 / 다시 실행 ---------- */
+const cvCache=new WeakMap(),cvId=new WeakMap();let cvN=0;
+const cvIdOf=c=>{if(!cvId.has(c))cvId.set(c,++cvN);return cvId.get(c);};
+function cloneCv(c){if(cvCache.has(c))return cvCache.get(c);const n=mkCanvas(c.width,c.height);n.getContext('2d').drawImage(c,0,0);cvCache.set(c,n);return n;}
+function takeSnap(){
+ const map=new Map(),list=items.map(i=>{const n={...i};if(i.type==='img')n.canvas=cloneCv(i.canvas);if(i.grad)n.grad={...i.grad,stops:[...i.grad.stops]};map.set(i,n);return n;});
+ for(const n of list)if(n.orig)n.orig=map.get(n.orig)||null;
+ return {items:list,bg:bgCanvas,holes:lastHoles,sel:sel?map.get(sel)?.id:null};
+}
+function sigOf(){
+ return items.map(i=>[i.id,i.x,i.y,i.w,i.h,i.vis?1:0,i.text,i.size,i.color,i.fill,i.stroke,i.sw,i.radius,i.bold,i.align,i.font,i.ls,i.ghost?1:0,i.type==='img'?cvIdOf(i.canvas)+':'+i.canvas.width+'x'+i.canvas.height:'',i.grad?i.grad.stops.join():''].join('|')).join('\n')+'#'+(bgCanvas?cvIdOf(bgCanvas):0);
+}
+let undoStack=[],redoStack=[],lastSnap=null,lastSig='',lastPush=0;
+function undoUi(){$('undoBtn').disabled=!undoStack.length||busy;$('redoBtn').disabled=!redoStack.length||busy;}
+function undoReset(){undoStack=[];redoStack=[];lastSnap=items.length||bgCanvas?takeSnap():null;lastSig=sigOf();undoUi();}
+function undoCommit(coalesce){
+ if(busy||!lastSnap)return;
+ const sg=sigOf();if(sg===lastSig)return;
+ const now=Date.now();
+ if(!(coalesce&&undoStack.length&&now-lastPush<800))undoStack.push(lastSnap);
+ if(undoStack.length>60)undoStack.shift();
+ lastPush=now;redoStack=[];lastSnap=takeSnap();lastSig=sg;undoUi();
+}
+function applySnap(sn){
+ items=sn.items.map(i=>({...i}));const map=new Map();sn.items.forEach((o,k)=>map.set(o,items[k]));
+ for(const n of items){if(n.orig)n.orig=map.get(n.orig)||null;if(n.type==='img'){cvCache.delete(n.canvas);}}
+ bgCanvas=sn.bg;lastHoles=sn.holes;
+ const keep=sn.sel!=null?items.find(i=>i.id===sn.sel):null;
+ multi=new Set(keep?[keep]:[]);sel=keep||null;
+ rebuildDom();renderProps();
+}
+function undo(){
+ if(busy||!undoStack.length)return;
+ const cur=takeSnap();redoStack.push(cur);const sn=undoStack.pop();
+ applySnap(sn);lastSnap=takeSnap();lastSig=sigOf();undoUi();msg('실행을 취소했습니다.');
+}
+function redo(){
+ if(busy||!redoStack.length)return;
+ const cur=takeSnap();undoStack.push(cur);const sn=redoStack.pop();
+ applySnap(sn);lastSnap=takeSnap();lastSig=sigOf();undoUi();msg('다시 실행했습니다.');
+}
+$('undoBtn').onclick=undo;$('redoBtn').onclick=redo;
+for(const ev of ['pointerup','click','dblclick','keyup','change','focusout'])window.addEventListener(ev,()=>setTimeout(()=>undoCommit(false),0),true);
+window.addEventListener('input',()=>setTimeout(()=>undoCommit(true),0),true);
+window.addEventListener('keydown',e=>{
+ if(!(e.ctrlKey||e.metaKey)||e.altKey)return;
+ const k=e.key.toLowerCase();
+ if(e.target.closest&&e.target.closest('input,textarea,select'))return;
+ if(document.activeElement?.isContentEditable)return;
+ if(k==='z'&&!e.shiftKey){e.preventDefault();undo();}
+ else if(k==='y'||(k==='z'&&e.shiftKey)){e.preventDefault();redo();}
 });
 /*@@DOCIMPORT@@*/
 window.__t={get items(){return items},get W(){return W},loadFile,get busy(){return busy}};

@@ -20,7 +20,7 @@ async function gotoPage(n){
  docInfo.cache[docInfo.cur]=snapshot();
  docInfo.cur=n;pageUi();
  const c=docInfo.cache[n];
- if(c){restore(c);$('drop').style.display='none';stage.style.width=W+'px';stage.style.height=H+'px';fitZoom();rebuildDom();renderProps();msg(`${docInfo.kind==='pdf'?'쪽':'슬라이드'} ${n}로 이동했습니다.`);return;}
+ if(c){restore(c);$('drop').style.display='none';stage.style.width=W+'px';stage.style.height=H+'px';fitZoom();rebuildDom();renderProps();undoReset();msg(`${docInfo.kind==='pdf'?'쪽':'슬라이드'} ${n}로 이동했습니다.`);return;}
  clearItems();bgCanvas=null;await loadPage(n);
 }
 $('pgPrev').onclick=()=>gotoPage(docInfo.cur-1);$('pgNext').onclick=()=>gotoPage(docInfo.cur+1);$('pgSel').onchange=e=>gotoPage(Number(e.target.value));
