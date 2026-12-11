@@ -536,6 +536,7 @@ function renderProps(){
  const up=document.createElement('button');up.textContent='앞으로';up.onclick=()=>{const i=items.indexOf(sel);if(i<items.length-1){items.splice(i,1);items.splice(i+1,0,sel);rebuildDom();}};
  const dn=document.createElement('button');dn.textContent='뒤로';dn.onclick=()=>{const i=items.indexOf(sel);if(i>0){items.splice(i,1);items.splice(i-1,0,sel);rebuildDom();}};
  const del=document.createElement('button');del.textContent='삭제';del.onclick=()=>deleteSel();
+ if(sel.type!=='text'){const cm=document.createElement('select');for(const [v,t] of [['white','흰색으로 채움 (한글·워드)'],['transparent','투명 유지 (PPT)'],['bg','그림 배경색으로 채움']]){const o=document.createElement('option');o.value=v;o.textContent=t;cm.append(o);}cm.value=copyMode;cm.onchange=()=>{copyMode=cm.value;cm.blur();try{localStorage.setItem('copyMode',copyMode);}catch(e){}};row('복사 배경',cm);cm.style.width='170px';}
  const cp=document.createElement('button');cp.textContent='복사';cp.className='primary';cp.title='한글·PPT·워드에 붙여넣을 수 있게 복사 (Ctrl+C)';cp.onclick=()=>copySel();act.append(cp,dup,up,dn,del);p.append(act);
 }
 function applyItem(it){const el=itemEl(it);if(!el)return;if(it.type==='text')styleText(el,it);if(it.type==='rect')styleRect(el,it);place(el,it);}
@@ -733,8 +734,22 @@ function textHtml(it){
  return `<span style="font-family:${fam};font-size:${pt}pt;color:${it.color};font-weight:${it.bold?700:400};text-align:${it.align}">${esc(it.text).replace(/\n/g,'<br>')}</span>`;
 }
 function legacyCopy(text){const t=document.createElement('textarea');t.value=text;t.style.cssText='position:fixed;left:-999px';document.body.append(t);t.select();let ok=false;try{ok=document.execCommand('copy');}catch(e){}t.remove();return ok;}
-async function copyImage(canvas,name){
- const blob=await toBlob(canvas);
+let copyMode='white';
+try{copyMode=localStorage.getItem('copyMode')||'white';}catch(e){}
+/* 한글 등은 클립보드 PNG의 투명 부분을 검게 보여주므로, 기본은 투명한 곳을 흰색으로 채워서 복사한다 */
+function bgColorAround(it){
+ const x=bgCanvas.getContext('2d'),pts=[],X0=clamp(Math.round(it.x),0,W-1),Y0=clamp(Math.round(it.y),0,H-1),X1=clamp(Math.round(it.x+it.w),0,W-1),Y1=clamp(Math.round(it.y+it.h),0,H-1);
+ for(let i=0;i<=8;i++){const px=X0+(X1-X0)*i/8,py=Y0+(Y1-Y0)*i/8;pts.push([px,Y0],[px,Y1],[X0,py],[X1,py]);}
+ const r=[],g=[],b=[];for(const [px,py] of pts){const d=x.getImageData(Math.round(px),Math.round(py),1,1).data;r.push(d[0]);g.push(d[1]);b.push(d[2]);}
+ const med=a=>a.sort((p,q)=>p-q)[a.length>>1];return `rgb(${med(r)},${med(g)},${med(b)})`;
+}
+function flatten(c,it){
+ if(copyMode==='transparent')return c;
+ const o=mkCanvas(c.width,c.height),x=o.getContext('2d');
+ x.fillStyle=copyMode==='bg'&&it&&bgCanvas?bgColorAround(it):'#ffffff';x.fillRect(0,0,o.width,o.height);x.drawImage(c,0,0);return o;
+}
+async function copyImage(canvas,name,it){
+ const blob=await toBlob(it?flatten(canvas,it):canvas);
  try{await navigator.clipboard.write([new ClipboardItem({'image/png':blob})]);msg('복사했습니다. 한글·PPT·워드에서 붙여넣기(Ctrl+V) 하세요.');}
  catch(e){showSave(blob,name+'.png','이 환경에서는 바로 복사할 수 없습니다. 아래 이미지를 길게 누르거나 오른쪽 클릭 → ‘이미지 복사’ 하세요.');}
 }
@@ -746,14 +761,20 @@ async function copySel(){
   if(legacyCopy(sel.text)){msg('글자를 복사했습니다.');return;}
   showSave(new Blob([sel.text],{type:'text/plain'}),'글자','자동 복사가 막혀 있습니다. 아래 버튼이나 직접 선택해서 복사하세요.');return;
  }
- await copyImage(sel.type==='img'?pieceCanvas(sel):rectCanvas(sel),sel.name||'조각');
+ await copyImage(sel.type==='img'?pieceCanvas(sel):rectCanvas(sel),sel.name||'조각',sel);
 }
 async function copyAll(){try{await copyImage(await posterCanvas(),'전체');}catch(e){msg('복사 실패: '+(e.message||e));}}
 $('copyAll').onclick=copyAll;
 window.addEventListener('keydown',e=>{
- if(!(e.ctrlKey||e.metaKey)||e.key.toLowerCase()!=='c')return;
- if(e.target.closest('input,textarea,select')||document.activeElement?.isContentEditable||String(getSelection()))return;
- if(sel){e.preventDefault();copySel();}
+ if(!(e.ctrlKey||e.metaKey)||e.key.toLowerCase()!=='c'||!sel)return;
+ const t=e.target;if(t.closest&&t.closest('input,textarea,select'))return;
+ if(document.activeElement?.isContentEditable)return;
+ e.preventDefault();copySel();
+});
+// 브라우저 메뉴의 ‘복사’ 등으로 copy 이벤트가 오는 경우도 같은 동작
+document.addEventListener('copy',e=>{
+ if(!sel||(e.target.closest&&e.target.closest('input,textarea,select'))||document.activeElement?.isContentEditable)return;
+ e.preventDefault();copySel();
 });
 window.__t={get items(){return items},get W(){return W},loadFile,get busy(){return busy}};
 </script>
