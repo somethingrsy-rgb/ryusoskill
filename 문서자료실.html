@@ -3133,12 +3133,22 @@ $('preset').addEventListener('change',()=>{
         { path: 'data.json', blob: new Blob([dataBytes]) },
         ...entries,
       ]);
-      const url = URL.createObjectURL(zip);
-      const a = document.createElement('a');
       const stamp = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
-      a.href = url; a.download = 'document-library-backup_' + stamp + '.zip';
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 10000);
+      const fname = 'document-library-backup_' + stamp + '.zip';
+      let saved = false;
+      try {
+        const dl = window.claude && window.claude.use ? await window.claude.use('downloads') : null;
+        if (dl) { await dl.save({ filename: fname, data: zip }); saved = true; }
+      } catch (e) {
+        if (e && /declin|cancel|abort|denied/i.test(String(e.code || e.name || e.message))) return bkStatus('백업 저장을 취소했습니다.');
+      }
+      if (!saved) {
+        const url = URL.createObjectURL(zip);
+        const a = document.createElement('a');
+        a.href = url; a.download = fname;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 10000);
+      }
       bkStatus('백업을 받았습니다: 문서 ' + documents.length + '건, 버전 ' + versions.length + '건, 원본 ' + originals.length + '개. 폴더 연결 정보는 포함되지 않습니다.');
     } catch (error) {
       bkStatus('백업 실패: ' + (error && error.message ? error.message : error), true);
@@ -3226,8 +3236,43 @@ $('preset').addEventListener('change',()=>{
     });
   }
 
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mount);
-  else mount();
+  // 열 때 자료가 비어 있으면 백업 복원 안내 (휴대폰·Claude 화면에서는 창을 닫으면 저장 내용이 지워질 수 있음)
+  async function restoreHint() {
+    if (document.getElementById('restoreHint')) return;
+    let count = 0;
+    try {
+      const db = await openArchive();
+      count = await idb(db.transaction('documents').objectStore('documents').count());
+    } catch (e) { return; }
+    if (count > 0) return;
+    const bar = document.createElement('div');
+    bar.id = 'restoreHint';
+    bar.setAttribute('role', 'alert');
+    bar.style.cssText = 'position:fixed;left:12px;right:12px;top:12px;margin:0 auto;z-index:9999;max-width:560px;background:#fffbe6;color:#222;border:1px solid #e0c200;border-radius:10px;padding:12px 14px;box-shadow:0 4px 18px rgba(0,0,0,.18);font-size:14px;line-height:1.5';
+    bar.innerHTML =
+      '<b>저장된 자료가 없습니다.</b><br>' +
+      '휴대폰이나 Claude 화면 안에서 열면 창을 닫을 때 자료가 지워질 수 있습니다. ' +
+      '전에 받아 둔 백업 ZIP이 있으면 지금 복원하세요.' +
+      '<div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">' +
+      '<label style="cursor:pointer;padding:7px 12px;border-radius:7px;background:#1f6feb;color:#fff;font-weight:600">백업 파일로 복원<input id="restoreHintFile" type="file" accept=".zip,application/zip" hidden></label>' +
+      '<button id="restoreHintClose" type="button" style="padding:7px 12px;border-radius:7px;border:1px solid #bbb;background:#fff;color:#222">처음 사용 / 닫기</button></div>' +
+      '<div class="small" style="margin-top:8px;color:#555">자료를 넣은 뒤에는 <b>자료 백업 → 백업 받기 (ZIP)</b>로 꼭 백업을 받아 두세요.</div>';
+    document.body.appendChild(bar);
+    document.getElementById('restoreHintClose').onclick = () => bar.remove();
+    document.getElementById('restoreHintFile').addEventListener('change', async function () {
+      const f = this.files && this.files[0];
+      this.value = '';
+      if (!f) return;
+      bar.remove();
+      const box = document.getElementById('backupBox');
+      if (box) box.scrollIntoView({ block: 'center' });
+      await bkRestore(f);
+    });
+  }
+
+  function start() { mount(); setTimeout(restoreHint, 600); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+  else start();
 })();
 
 </script>
