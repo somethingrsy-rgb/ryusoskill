@@ -81,6 +81,7 @@ progress{width:100%}
  <span class="sp"></span>
  <button id="tCut" disabled title="그림 위를 끌어서 영역을 직접 잘라냅니다">영역 직접 자르기</button>
  <button id="splitAll" disabled title="모든 그림 조각을 떨어져 있는 요소별로 한꺼번에 쪼갭니다">전체 요소 쪼개기</button>
+ <button id="tDel" disabled title="지울 부분을 끌어서 지정하면 그 안의 글자·그림·상자·배경이 지워집니다">영역 삭제</button>
  <button id="tOcr" disabled title="글자가 있는 곳을 끌어서 지정하면 글자로 바꿉니다">글자 영역 지정</button>
  <button id="addText" disabled>글자 추가</button>
  <label>배율 <input id="zoom" type="range" min="20" max="200" value="100"><span id="zoomV">100%</span></label>
@@ -194,7 +195,7 @@ for(const id of ['conf','tol','gap'])$(id).oninput=e=>$(id+'V').textContent=e.ta
 /* ---------- 분석 ---------- */
 $('analyze').onclick=()=>runAnalysis();
 $('more').onclick=()=>document.querySelector('header').classList.toggle('open');
-function setBusy(b){busy=b;if(typeof undoUi==='function')undoUi();for(const id of ['pgPrev','pgNext','pgSel'])if($(id))$(id).disabled=b;for(const id of ['open','analyze','tCut','tOcr','splitAll','addText','copyAll','dlPng','dlHtml'])$(id).disabled=b||(id!=='open'&&!src);}
+function setBusy(b){busy=b;if(typeof undoUi==='function')undoUi();for(const id of ['pgPrev','pgNext','pgSel'])if($(id))$(id).disabled=b;for(const id of ['open','analyze','tCut','tDel','tOcr','splitAll','addText','copyAll','dlPng','dlHtml'])$(id).disabled=b||(id!=='open'&&!src);}
 async function runAnalysis(){await runAnalysis0();undoReset();}
 async function runAnalysis0(){
  if((!src&&!(docInfo&&docInfo.kind==='pptx'))||busy)return;setBusy(true);clearItems();
@@ -839,8 +840,31 @@ stage.addEventListener('dblclick',e=>{
 });
 
 /* ---------- 직접 자르기 / 글자 영역 지정 ---------- */
-function setTool(t){tool=tool===t?null:t;stage.style.touchAction=tool?'none':'';$('tCut').classList.toggle('on',tool==='cut');$('tOcr').classList.toggle('on',tool==='ocr');stage.style.cursor=tool?'crosshair':'';if(tool)msg(tool==='cut'?'그림 위를 끌어서 잘라낼 영역을 지정하세요. 이미 잘라낸 조각 위에서 끌면 그 조각 안에서 나눕니다. (Esc 취소)':'글자가 있는 곳을 끌어서 지정하세요. (Esc 취소)');}
-$('splitAll').onclick=splitAll;$('tCut').onclick=()=>setTool('cut');$('tOcr').onclick=()=>setTool('ocr');
+function setTool(t){tool=tool===t?null:t;stage.style.touchAction=tool?'none':'';$('tCut').classList.toggle('on',tool==='cut');$('tOcr').classList.toggle('on',tool==='ocr');$('tDel').classList.toggle('on',tool==='del');stage.style.cursor=tool?'crosshair':'';if(tool)msg(tool==='del'?'지우고 싶은 부분을 끌어서 네모로 지정하세요. 놓는 순간 그 안이 지워집니다. (Esc 취소, Ctrl+Z로 되돌리기)':tool==='cut'?'그림 위를 끌어서 잘라낼 영역을 지정하세요. 이미 잘라낸 조각 위에서 끌면 그 조각 안에서 나눕니다. (Esc 취소)':'글자가 있는 곳을 끌어서 지정하세요. (Esc 취소)');}
+$('splitAll').onclick=splitAll;$('tCut').onclick=()=>setTool('cut');$('tOcr').onclick=()=>setTool('ocr');$('tDel').onclick=()=>setTool('del');
+/* 지정한 네모 안을 지운다: 글자·상자는 반 이상 걸치면 통째로, 그림 조각은 그 부분만, 배경은 주변 색으로 메운다 */
+function delRegion(a,b,c,d){
+ let nItem=0,nPart=0;const drop=new Set();
+ for(const it of items){
+  const iw=Math.min(c,it.x+it.w)-Math.max(a,it.x),ih=Math.min(d,it.y+it.h)-Math.max(b,it.y);
+  if(iw<=0||ih<=0)continue;
+  const frac=iw*ih/Math.max(1,it.w*it.h);
+  if(it.type==='img'&&frac<.9){
+   const k=it.canvas.width/it.w,k2=it.canvas.height/it.h,x=Math.max(0,Math.floor((a-it.x)*k)),y=Math.max(0,Math.floor((b-it.y)*k2)),w=Math.ceil(iw*k)+1,h=Math.ceil(ih*k2)+1;
+   cvCache.delete(it.canvas);
+   const cx=it.canvas.getContext('2d');cx.clearRect(x,y,w,h);
+   const d0=cx.getImageData(0,0,it.canvas.width,it.canvas.height).data;let any=false;for(let i=3;i<d0.length;i+=4)if(d0[i]>8){any=true;break;}
+   if(!any){drop.add(it);nItem++;}else nPart++;
+  }else if(frac>=(it.type==='img'?.9:.5)){drop.add(it);nItem++;if(it.orig)drop.add(it.orig);}
+ }
+ if(drop.size)items=items.filter(i=>!drop.has(i));
+ // 배경도 같은 영역을 주변 색으로 메운다
+ const holes=lastHoles??=new Uint8Array(W*H);
+ for(let y=Math.max(0,b);y<Math.min(H,d);y++)for(let x=Math.max(0,a);x<Math.min(W,c);x++)holes[y*W+x]=1;
+ rebuildBg(holes);
+ sel=null;multi=new Set();rebuildDom();renderProps();
+ msg(`영역을 지웠습니다. (통째로 지운 요소 ${nItem}개, 일부만 지운 그림 ${nPart}개) 실행 취소: Ctrl+Z`);
+}
 function startRubber(e){
  e.preventDefault();stage.style.touchAction='none';const [sx,sy]=pt(e),rb=$('rubber');rb.style.display='block';
  const box=ev=>{const [px,py]=pt(ev);return [Math.round(clamp(Math.min(sx,px),0,W)),Math.round(clamp(Math.min(sy,py),0,H)),Math.round(clamp(Math.max(sx,px),0,W)),Math.round(clamp(Math.max(sy,py),0,H))];};
@@ -849,7 +873,7 @@ function startRubber(e){
  const mv=draw;
  const up=async ev=>{removeEventListener('pointermove',mv);removeEventListener('pointerup',up);rb.style.display='none';
   const [a,b,c,d]=box(ev),t=tool;setTool(null);if(c-a<8||d-b<8)return;
-  if(t==='cut')cutRegion(a,b,c,d);else await ocrRegion(a,b,c,d);};
+  if(t==='cut')cutRegion(a,b,c,d);else if(t==='del')delRegion(a,b,c,d);else await ocrRegion(a,b,c,d);};
  addEventListener('pointermove',mv);addEventListener('pointerup',up);
 }
 /* 조각 하나를 떨어져 있는 요소별로 쪼갠다 */
