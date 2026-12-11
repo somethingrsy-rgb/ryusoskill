@@ -79,6 +79,7 @@ progress{width:100%}
  <button id="tOcr" disabled title="글자가 있는 곳을 끌어서 지정하면 글자로 바꿉니다">글자 영역 지정</button>
  <button id="addText" disabled>글자 추가</button>
  <label>배율 <input id="zoom" type="range" min="20" max="200" value="100"><span id="zoomV">100%</span></label>
+ <button id="copyAll" disabled title="그림 전체를 이미지로 복사합니다">전체 복사</button>
  <button id="dlPng" disabled>PNG 저장</button>
  <button id="dlHtml" disabled>HTML 저장</button>
  <button id="more" style="display:none">설정</button>
@@ -157,7 +158,7 @@ for(const id of ['conf','tol','gap'])$(id).oninput=e=>$(id+'V').textContent=e.ta
 /* ---------- 분석 ---------- */
 $('analyze').onclick=()=>runAnalysis();
 $('more').onclick=()=>document.querySelector('header').classList.toggle('open');
-function setBusy(b){busy=b;for(const id of ['open','analyze','tCut','tOcr','splitAll','addText','dlPng','dlHtml'])$(id).disabled=b||(id!=='open'&&!src);}
+function setBusy(b){busy=b;for(const id of ['open','analyze','tCut','tOcr','splitAll','addText','copyAll','dlPng','dlHtml'])$(id).disabled=b||(id!=='open'&&!src);}
 async function runAnalysis(){
  if(!src||busy)return;setBusy(true);clearItems();
  try{
@@ -534,7 +535,8 @@ function renderProps(){
  const dup=document.createElement('button');dup.textContent='복제';dup.onclick=()=>{const c={...sel,id:++uid,x:sel.x+14,y:sel.y+14};if(sel.type==='img'){c.canvas=mkCanvas(sel.w,sel.h);c.canvas.getContext('2d').drawImage(sel.canvas,0,0);}items.push(c);rebuildDom();select(c);};
  const up=document.createElement('button');up.textContent='앞으로';up.onclick=()=>{const i=items.indexOf(sel);if(i<items.length-1){items.splice(i,1);items.splice(i+1,0,sel);rebuildDom();}};
  const dn=document.createElement('button');dn.textContent='뒤로';dn.onclick=()=>{const i=items.indexOf(sel);if(i>0){items.splice(i,1);items.splice(i-1,0,sel);rebuildDom();}};
- const del=document.createElement('button');del.textContent='삭제';del.onclick=()=>deleteSel();act.append(dup,up,dn,del);p.append(act);
+ const del=document.createElement('button');del.textContent='삭제';del.onclick=()=>deleteSel();
+ const cp=document.createElement('button');cp.textContent='복사';cp.className='primary';cp.title='한글·PPT·워드에 붙여넣을 수 있게 복사 (Ctrl+C)';cp.onclick=()=>copySel();act.append(cp,dup,up,dn,del);p.append(act);
 }
 function applyItem(it){const el=itemEl(it);if(!el)return;if(it.type==='text')styleText(el,it);if(it.type==='rect')styleRect(el,it);place(el,it);}
 function deleteSel(){if(!sel)return;items=items.filter(i=>i!==sel);sel=null;rebuildDom();renderProps();}
@@ -556,7 +558,7 @@ stage.addEventListener('pointerdown',e=>{
  if(el.isContentEditable&&!hnd)return;
  if(sel!==it){select(it);}
  e.preventDefault();
- const [sx,sy]=pt(e),o={x:it.x,y:it.y,w:it.w,h:it.h},k=hnd?.dataset.k;el.setPointerCapture?.(e.pointerId);
+ const [sx,sy]=pt(e),o={x:it.x,y:it.y,w:it.w,h:it.h},k=hnd?.dataset.k;try{el.setPointerCapture?.(e.pointerId);}catch(_){}
  const mv=ev=>{
   const [px,py]=pt(ev),dx=px-sx,dy=py-sy;
   if(!k){it.x=o.x+dx;it.y=o.y+dy;}
@@ -684,11 +686,11 @@ async function dl(url,name){
  if(window.top!==window&&blob){showSave(blob,name);return;}   // 미리보기 프레임 안: 다운로드가 막혀 있어 화면에 보여준다
  const a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();
 }
-async function showSave(blob,name){
+async function showSave(blob,name,note){
  const ov=document.createElement('div');ov.style.cssText='position:fixed;inset:0;background:#000b;z-index:99;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:14px';
  const box=document.createElement('div');box.style.cssText='background:#fff;border-radius:12px;padding:14px;max-width:96vw;max-height:92vh;overflow:auto;display:flex;flex-direction:column;gap:10px;align-items:center';
- if(/^image\//.test(blob.type)){const im=document.createElement('img');im.src=URL.createObjectURL(blob);im.style.cssText='max-width:100%;max-height:68vh;object-fit:contain;border:1px solid #ccd';const t=document.createElement('div');t.textContent='이미지를 길게 누르거나 오른쪽 클릭해서 저장하세요.';box.append(t,im);}
- else{const text=await blob.text(),ta=document.createElement('textarea');ta.value=text;ta.readOnly=true;ta.style.cssText='width:80vw;height:40vh';const b=document.createElement('button');b.textContent='HTML 코드 복사';b.onclick=async()=>{try{await navigator.clipboard.writeText(text);b.textContent='복사했습니다';}catch(e){ta.select();b.textContent='선택됨 — 직접 복사하세요';}};const t=document.createElement('div');t.textContent=name;box.append(t,b,ta);}
+ if(/^image\//.test(blob.type)){const im=document.createElement('img');im.src=URL.createObjectURL(blob);im.style.cssText='max-width:100%;max-height:68vh;object-fit:contain;border:1px solid #ccd';const t=document.createElement('div');t.textContent=note||'이미지를 길게 누르거나 오른쪽 클릭해서 저장하세요.';box.append(t,im);}
+ else{const text=await blob.text(),ta=document.createElement('textarea');ta.value=text;ta.readOnly=true;ta.style.cssText='width:80vw;height:40vh';const b=document.createElement('button');b.textContent='내용 복사';b.onclick=async()=>{try{await navigator.clipboard.writeText(text);b.textContent='복사했습니다';}catch(e){ta.select();b.textContent='선택됨 — 직접 복사하세요';}};const t=document.createElement('div');t.textContent=name;box.append(t,b,ta);}
  const c=document.createElement('button');c.textContent='닫기';c.onclick=()=>ov.remove();box.append(c);ov.append(box);document.body.append(ov);
 }
 const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
@@ -707,15 +709,52 @@ $('dlHtml').onclick=()=>{
  const html=`<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>편집 결과</title><style>body{margin:0;background:#e5e8e6}#fit{transform-origin:0 0}[contenteditable]:hover{outline:2px dashed #1a73e8}[contenteditable]:focus{outline:2px solid #1a73e8;background:#fff8}</style></head><body><div id="fit">${buildHtml(true)}</div><script>function f(){var s=Math.min(1,innerWidth/${W}),e=document.getElementById('fit');e.style.transform='scale('+s+')';document.body.style.height=${H}*s+'px'}f();onresize=f;<\/script></body></html>`;
  dl(URL.createObjectURL(new Blob([html],{type:'text/html'})),'편집결과.html');msg('HTML로 저장했습니다. 글자는 저장된 파일에서도 클릭해서 수정할 수 있습니다.');
 };
+async function posterCanvas(){
+ const xhtml=buildHtml(false);
+ const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml">${xhtml.replace(/<img([^>]*?)>/g,'<img$1/>')}</div></foreignObject></svg>`;
+ const img=new Image();img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);await img.decode();
+ const c=mkCanvas(W,H);c.getContext('2d').drawImage(img,0,0);return c;
+}
+const toBlob=c=>new Promise(r=>c.toBlob(r,'image/png'));
 $('dlPng').onclick=async()=>{
- try{
-  const xhtml=buildHtml(false);
-  const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml">${xhtml.replace(/<img([^>]*?)>/g,'<img$1/>')}</div></foreignObject></svg>`;
-  const img=new Image();img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg);await img.decode();
-  const c=mkCanvas(W,H);c.getContext('2d').drawImage(img,0,0);
-  c.toBlob(b=>{dl(URL.createObjectURL(b),'편집결과.png');msg('PNG로 저장했습니다.');},'image/png');
- }catch(e){msg('PNG 저장 실패: '+(e.message||e)+' — HTML 저장을 이용해 주세요.');}
+ try{const b=await toBlob(await posterCanvas());dl(URL.createObjectURL(b),'편집결과.png');msg('PNG로 저장했습니다.');}
+ catch(e){msg('PNG 저장 실패: '+(e.message||e)+' — HTML 저장을 이용해 주세요.');}
 };
+
+/* ---------- 복사 (한글·PPT·워드에 붙여넣기) ---------- */
+function pieceCanvas(it){const k=Math.max(1,it.canvas.width/it.w),w=Math.max(1,Math.round(it.w*k)),h=Math.max(1,Math.round(it.h*k)),c=mkCanvas(w,h),x=c.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(it.canvas,0,0,w,h);return c;}
+function rectCanvas(it){
+ const k=2,w=Math.max(2,Math.round(it.w*k)),h=Math.max(2,Math.round(it.h*k)),c=mkCanvas(w,h),x=c.getContext('2d'),sw=it.sw*k,r=Math.max(0,Math.min(it.radius*k,w/2,h/2));
+ x.beginPath();if(x.roundRect)x.roundRect(sw/2,sw/2,w-sw,h-sw,Math.max(0,r-sw/2));else x.rect(sw/2,sw/2,w-sw,h-sw);
+ if(it.fill!=='none'){x.fillStyle=it.fill;x.fill();}if(sw){x.lineWidth=sw;x.strokeStyle=it.stroke;x.stroke();}return c;
+}
+function textHtml(it){
+ const fam=(it.font||FONT).replace(/"/g,"'"),pt=Math.max(6,Math.round(it.size*.75*10)/10);
+ return `<span style="font-family:${fam};font-size:${pt}pt;color:${it.color};font-weight:${it.bold?700:400};text-align:${it.align}">${esc(it.text).replace(/\n/g,'<br>')}</span>`;
+}
+function legacyCopy(text){const t=document.createElement('textarea');t.value=text;t.style.cssText='position:fixed;left:-999px';document.body.append(t);t.select();let ok=false;try{ok=document.execCommand('copy');}catch(e){}t.remove();return ok;}
+async function copyImage(canvas,name){
+ const blob=await toBlob(canvas);
+ try{await navigator.clipboard.write([new ClipboardItem({'image/png':blob})]);msg('복사했습니다. 한글·PPT·워드에서 붙여넣기(Ctrl+V) 하세요.');}
+ catch(e){showSave(blob,name+'.png','이 환경에서는 바로 복사할 수 없습니다. 아래 이미지를 길게 누르거나 오른쪽 클릭 → ‘이미지 복사’ 하세요.');}
+}
+async function copySel(){
+ if(!sel)return;
+ if(sel.type==='text'){
+  try{await navigator.clipboard.write([new ClipboardItem({'text/plain':new Blob([sel.text],{type:'text/plain'}),'text/html':new Blob([textHtml(sel)],{type:'text/html'})})]);msg('글자를 복사했습니다. 글꼴·크기·색이 함께 붙여넣어집니다.');return;}catch(e){}
+  try{await navigator.clipboard.writeText(sel.text);msg('글자를 복사했습니다.');return;}catch(e){}
+  if(legacyCopy(sel.text)){msg('글자를 복사했습니다.');return;}
+  showSave(new Blob([sel.text],{type:'text/plain'}),'글자','자동 복사가 막혀 있습니다. 아래 버튼이나 직접 선택해서 복사하세요.');return;
+ }
+ await copyImage(sel.type==='img'?pieceCanvas(sel):rectCanvas(sel),sel.name||'조각');
+}
+async function copyAll(){try{await copyImage(await posterCanvas(),'전체');}catch(e){msg('복사 실패: '+(e.message||e));}}
+$('copyAll').onclick=copyAll;
+window.addEventListener('keydown',e=>{
+ if(!(e.ctrlKey||e.metaKey)||e.key.toLowerCase()!=='c')return;
+ if(e.target.closest('input,textarea,select')||document.activeElement?.isContentEditable||String(getSelection()))return;
+ if(sel){e.preventDefault();copySel();}
+});
 window.__t={get items(){return items},get W(){return W},loadFile,get busy(){return busy}};
 </script>
 </body>
