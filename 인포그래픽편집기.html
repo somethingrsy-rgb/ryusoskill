@@ -34,6 +34,8 @@ main{flex:1;display:flex;min-height:0}
 .item.text{white-space:pre-wrap;word-break:keep-all;overflow-wrap:anywhere;line-height:1.25;padding:0;margin:0}
 .item.text[contenteditable=true]{cursor:text;outline:2px solid var(--sel);background:#fff9;user-select:text}
 .item.hidden{display:none}
+.item.ghost{opacity:0}
+.item.ghost:hover{opacity:.0}
 .item:hover:not(.sel){outline:1px dashed #1a73e8aa}
 .item.sel{outline:2px solid var(--sel)}
 .h{position:absolute;width:10px;height:10px;background:#fff;border:2px solid var(--sel);border-radius:2px;z-index:3}
@@ -450,7 +452,9 @@ function segment(lines){
  const holes=new Uint8Array(textMask),rects=[];
  // 네모 박스: 테두리 띠는 도형으로 빼고, 안쪽에 붙어 있던 그림·선은 조각으로 살린다
  for(const c of frames){
-  const r=makeRect(c,holes,ink);if(!r)continue;rects.push(r);
+  const r=makeRect(c,holes,ink);
+  if(!r){for(const p of c.px){const x=p%W,y=(p-x)/W;if(Math.min(x-c.x0,c.x1-x,y-c.y0,c.y1-y)>14)keep[p]=1;}continue;}
+  rects.push(r);
   const band=r.sw+2+r.radius*.3;
   for(const p of c.px){const x=p%W,y=(p-x)/W;if(Math.min(x-c.x0,c.x1-x,y-c.y0,c.y1-y)<=band)holes[p]=1;else keep[p]=1;}
  }
@@ -466,7 +470,14 @@ function segment(lines){
  }
  // 조각 만들기 + 지울 자리 모으기
   for(const pc of pieces){const it=makePiece(pc.x0,pc.y0,pc.x1+1,pc.y1+1,holes);if(it)items.push(it);}
- for(const b of blocks)if(!b.skip)items.push(makeText(b));
+ for(const b of blocks)if(!b.skip){
+  const t=makeText(b);t.ghost=true;
+  // 원본 글자 모양을 그대로 남겨 두고, 글자를 고치기 시작할 때만 지우고 글꼴로 바꾼다
+  const ox0=Math.max(0,Math.floor(b.x0)-2),oy0=Math.max(0,Math.floor(b.y0)-2),ox1=Math.min(W,Math.ceil(b.x1)+2),oy1=Math.min(H,Math.ceil(b.y1)+2);
+  const oc=mkCanvas(ox1-ox0,oy1-oy0);oc.getContext('2d').drawImage(src,ox0,oy0,ox1-ox0,oy1-oy0,0,0,ox1-ox0,oy1-oy0);
+  const o={id:++uid,type:'img',canvas:oc,x:ox0,y:oy0,w:ox1-ox0,h:oy1-oy0,lock:true,name:'원본 글자',vis:true,isOrig:true};
+  t.orig=o;items.push(o,t);
+ }
 items.unshift(...rects);
  rebuildBg(holes);rebuildDom();
 }
@@ -495,6 +506,10 @@ function makeRect(c,holes,ink){
  if(w<50||h<28)return null;
  const hex=v=>'#'+v.map(q=>Math.round(q).toString(16).padStart(2,'0')).join('');
  let fill=ringBg(x0+5,y0+5,x1-5,y1-5);
+ {const bins=new Map(),m0=3;const add=(x,y)=>{const o=(y*W+x)*4,k=(d[o]>>3)<<10|(d[o+1]>>3)<<5|(d[o+2]>>3),e=bins.get(k)||[0,0,0,0];e[0]++;e[1]+=d[o];e[2]+=d[o+1];e[3]+=d[o+2];bins.set(k,e);};
+  const ins=Math.min(14,Math.round(Math.min(w,h)*.04)+8),rr=Math.round(Math.min(w,h)*.3);
+  for(let x=x0+rr;x<=x1-rr;x+=2){add(x,y0+ins);add(x,y1-ins);}for(let y=y0+rr;y<=y1-rr;y+=2){add(x0+ins,y);add(x1-ins,y);}
+  let best=null;for(const e of bins.values())if(!best||e[0]>best[0])best=e;if(best)fill=[best[1]/best[0],best[2]/best[0],best[3]/best[0]];}
  const gr=gradOf(x0,y0,x1,y1,Math.round(Math.min(w,h)/2));
  // 테두리: 윗변·아랫변 안쪽 8px 띠에서 채움색과 가장 다른 색 = 테두리색, 그 색에 가까운 픽셀 수 = 굵기
  let r=0;for(let x=x0;x<=x0+h/2;x++){if(ink[(y0+1)*W+x]){r=x-x0;break;}}
@@ -511,8 +526,13 @@ function makeRect(c,holes,ink){
  const ok=[cov(x0+lo,y0,x1-lo,y0+t-1),cov(x0+lo,y1-t+1,x1-lo,y1),cov(x0,y0+lo,x0+t-1,y1-lo),cov(x1-t+1,y0+lo,x1,y1-lo)];
  if(ok.some(v=>v<.35))return null;   // 네 변이 모두 이어진 상자만
  // 지울 자리: 윤곽선 + 안쪽의 같은 색 면 (안의 다른 내용은 그대로 둔다)
+ const rect={id:++uid,type:'rect',grad:gr?{dir:gr.dir,stops:gr.stops.map(hex)}:null,x:x0,y:y0,w,h,fill:hex(fill),stroke:hex(stroke),sw,radius:Math.round(r),name:'네모 박스 '+uid,vis:true};
+ // 도형으로 다시 그렸을 때 원본과 많이 다르면(여러 색이 섞인 틀 등) 도형으로 만들지 않고 원본 그대로 둔다
+ {const rc=rectCanvas(rect),t=mkCanvas(w,h),tx=t.getContext('2d');tx.drawImage(rc,0,0,w,h);const rd=tx.getImageData(0,0,w,h).data;let n=0,bad=0,rn=0,rb=0;
+  for(let y=0;y<h;y+=2)for(let x=0;x<w;x+=2){const p=(y0+y)*W+x0+x;if(!flat[p]||(lastZone&&lastZone[p]))continue;const o=(y*w+x)*4,q=p*4,ring=Math.min(x,w-1-x,y,h-1-y)<=Math.max(18,sw+r*.5);let b=0;if(rd[o+3]<128)b=1;else if(Math.max(Math.abs(rd[o]-d[q]),Math.abs(rd[o+1]-d[q+1]),Math.abs(rd[o+2]-d[q+2]))>50)b=1;n++;bad+=b;if(ring){rn++;rb+=b;}}
+  if((n&&bad/n>.1)||(rn&&rb/rn>.12)){return null;}}
  for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){const p=y*W+x;let f=fill;if(gr){const t=gr.dir==='h'?(x-x0)/w:(y-y0)/h,k=gr.stops[clamp(Math.floor(t*gr.stops.length),0,gr.stops.length-1)];f=k;}if(dist2(d,p*4,f[0],f[1],f[2])<26*26)holes[p]=1;}
- return {id:++uid,type:'rect',grad:gr?{dir:gr.dir,stops:gr.stops.map(hex)}:null,x:x0,y:y0,w,h,fill:hex(fill),stroke:hex(stroke),sw,radius:Math.round(r),name:'네모 박스 '+uid,vis:true};
+ return rect;
 }
 function makePiece(x0,y0,x1,y1,holes){
  const zone=lastZone;
@@ -616,7 +636,7 @@ function rebuildDom(){
   let el;
   if(it.type==='img'){el=document.createElement('div');el.className='item piece';el.append(it.canvas);}
   else if(it.type==='rect'){el=document.createElement('div');el.className='item rect';styleRect(el,it);}
-  else{el=document.createElement('div');el.className='item text';el.textContent=it.text;styleText(el,it);}
+  else{el=document.createElement('div');el.className='item text'+(it.ghost?' ghost':'');el.textContent=it.text;styleText(el,it);}
   el.dataset.id=it.id;
   if(!it.vis)el.classList.add('hidden');
   place(el,it);stage.append(el);
@@ -630,7 +650,7 @@ function renderLayers(){
   let th;
   if(it.type==='img'){th=document.createElement('canvas');th.width=30;th.height=24;const s=Math.min(30/it.w,24/it.h),x=th.getContext('2d');x.drawImage(it.canvas,0,0,it.w*s,it.h*s);}
   else{th=document.createElement('span');th.className='t';th.textContent=it.type==='rect'?'▭':'T';}
-  const n=document.createElement('span');n.className='n';n.textContent=it.type==='text'?it.text.replace(/\n/g,' '):it.name;
+  const n=document.createElement('span');n.className='n';n.textContent=it.type==='text'?(it.ghost?'[원본] ':'')+it.text.replace(/\n/g,' '):it.name;
   const eye=document.createElement('button');eye.textContent=it.vis?'👁':'—';eye.title='보이기/숨기기';eye.onclick=e=>{e.stopPropagation();it.vis=!it.vis;rebuildDom();};
   li.append(th,n,eye);li.onclick=e=>{if(e.shiftKey)toggleMulti(it);else select(it);};box.append(li);
  });
@@ -669,7 +689,7 @@ function renderProps(){
  const row=(label,el)=>{const r=document.createElement('div');r.className='row';const l=document.createElement('label');l.textContent=label;r.append(l,el);p.append(r);return r;};
  const num=(key,min=0)=>{const i=document.createElement('input');i.type='number';i.min=min;i.value=Math.round(sel[key]*10)/10;i.onchange=()=>{sel[key]=Number(i.value);applyItem(sel);};return i;};
  if(sel.type==='text'){
-  const ta=document.createElement('textarea');ta.value=sel.text;ta.rows=3;ta.style.cssText='width:100%;padding:5px;border:1px solid #bacdc1;border-radius:6px;font:inherit';ta.oninput=()=>{sel.text=ta.value;const el=itemEl(sel);if(el&&!el.isContentEditable)el.textContent=sel.text;renderLayers();};p.append(ta);
+  const ta=document.createElement('textarea');ta.value=sel.text;ta.rows=3;ta.style.cssText='width:100%;padding:5px;border:1px solid #bacdc1;border-radius:6px;font:inherit';ta.oninput=()=>{if(sel.ghost){const k=sel;activateText(k);sel=k;showSel();}sel.text=ta.value;const el=itemEl(sel);if(el&&!el.isContentEditable)el.textContent=sel.text;renderLayers();};p.append(ta);
   row('크기',num('size',4));
   const c=document.createElement('input');c.type='color';c.value=sel.color;c.oninput=()=>{sel.color=c.value;applyItem(sel);};row('색',c);
   const b=document.createElement('button');b.textContent='굵게';b.className=sel.bold?'on':'';b.onclick=()=>{sel.bold=!sel.bold;applyItem(sel);b.className=sel.bold?'on':'';};
@@ -708,7 +728,12 @@ function renderProps(){
  if(sel.type!=='text'){const cm=document.createElement('select');for(const [v,t] of [['white','흰색으로 채움 (한글·워드)'],['transparent','투명 유지 (PPT)'],['hwp','투명 · 한글용 (그림+HTML)'],['bg','그림 배경색으로 채움']]){const o=document.createElement('option');o.value=v;o.textContent=t;cm.append(o);}cm.value=copyMode;cm.onchange=()=>{setCopyMode(cm.value);cm.blur();};row('복사 배경',cm);cm.style.width='170px';}
  const cp=document.createElement('button');cp.textContent='복사';cp.className='primary';cp.title='한글·PPT·워드에 붙여넣을 수 있게 복사 (Ctrl+C)';cp.onclick=()=>copySel();act.append(cp,dup,up,dn,del);p.append(act);
 }
-function applyItem(it){const el=itemEl(it);if(!el)return;if(it.type==='text')styleText(el,it);if(it.type==='rect')styleRect(el,it);place(el,it);}
+function activateText(it){
+ if(!it||!it.ghost)return false;
+ it.ghost=false;if(it.orig){items=items.filter(i=>i!==it.orig);multi.delete(it.orig);it.orig=null;}
+ rebuildDom();msg('원본 글자를 지우고 글자로 바꿨습니다. (글꼴·크기는 오른쪽에서 맞추세요)');return true;
+}
+function applyItem(it){if(it.type==='text'&&it.ghost)activateText(it);const el=itemEl(it);if(!el)return;if(it.type==='text')styleText(el,it);if(it.type==='rect')styleRect(el,it);place(el,it);}
 function deleteSel(){if(!sel)return;const gone=multi.size?multi:new Set([sel]);items=items.filter(i=>!gone.has(i));sel=null;multi=new Set();rebuildDom();renderProps();}
 window.addEventListener('keydown',e=>{
  if(e.target.closest('input,textarea,select')||document.activeElement?.isContentEditable)return;
@@ -751,8 +776,9 @@ stage.addEventListener('pointerdown',e=>{
  addEventListener('pointermove',mv);addEventListener('pointerup',up);
 });
 stage.addEventListener('dblclick',e=>{
- const el=e.target.closest('.item.text');if(!el)return;
- const it=items.find(i=>String(i.id)===el.dataset.id);select(it);
+ let el=e.target.closest('.item.text');if(!el)return;
+ let it=items.find(i=>String(i.id)===el.dataset.id);select(it);
+ if(it.ghost){activateText(it);select(it);el=itemEl(it);}
  el.contentEditable='true';el.focus();showSel();
  const r=document.createRange();r.selectNodeContents(el);const s=getSelection();s.removeAllRanges();s.addRange(r);
  el.onblur=()=>{el.contentEditable='false';it.text=el.innerText.replace(/\n$/,'');renderLayers();renderProps();showSel();el.onblur=null;};
@@ -798,7 +824,7 @@ function splitPiece(it,quiet){
  return out.length;
 }
 function splitAll(){
- let n=0;for(const it of items.filter(i=>i.type==='img'))n+=splitPiece(it,true)?1:0;
+ let n=0;for(const it of items.filter(i=>i.type==='img'&&!i.isOrig))n+=splitPiece(it,true)?1:0;
  sel=null;rebuildDom();renderProps();msg(n?`그림 조각 ${n}개를 요소별로 쪼갰습니다.`:'더 쪼갤 수 있는 조각이 없습니다.');
 }
 /* 이미 잘라낸 조각 위에서 영역을 지정하면 그 조각 안에서 잘라낸다 */
@@ -873,6 +899,7 @@ function textCss(it){return `letter-spacing:${it.ls||0}em;font-size:${it.size}px
 function itemHtml(it,ox,oy,editable){
  if(it.type==='rect')return `<div style="position:absolute;${layoutCss(it,ox,oy)}height:${it.h}px;box-sizing:border-box;background:${gradCss(it)||(it.fill==='none'?'transparent':it.fill)};border:${it.sw?it.sw+'px solid '+it.stroke:'none'};border-radius:${it.radius}px"></div>`;
  if(it.type==='img')return `<img src="${it.canvas.toDataURL('image/png')}" style="position:absolute;${layoutCss(it,ox,oy)}height:${it.h}px">`;
+ if(it.ghost)return '';
  return `<div ${editable?'contenteditable="true" spellcheck="false" ':''}style="position:absolute;${layoutCss(it,ox,oy)}${textCss(it)}white-space:pre-wrap;word-break:keep-all;line-height:1.25;outline-offset:2px">${esc(it.text)}</div>`;
 }
 function buildHtml(editable){
