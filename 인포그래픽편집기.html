@@ -693,6 +693,14 @@ function renderProps(){
  if(sel.type==='text'){
   const ta=document.createElement('textarea');ta.value=sel.text;ta.rows=3;ta.style.cssText='width:100%;padding:5px;border:1px solid #bacdc1;border-radius:6px;font:inherit';ta.oninput=()=>{if(sel.ghost){const k=sel;activateText(k);sel=k;showSel();}sel.text=ta.value;const el=itemEl(sel);if(el&&!el.isContentEditable)el.textContent=sel.text;renderLayers();};p.append(ta);
   row('크기',num('size',4));
+  {const wrap=document.createElement('div');wrap.style.cssText='display:flex;gap:6px;align-items:center';
+   const rg=document.createElement('input');rg.type='range';rg.min=-10;rg.max=60;rg.step=1;rg.style.width='110px';
+   const nb=document.createElement('input');nb.type='number';nb.step=1;nb.style.width='62px';
+   const cur=Math.round((sel.ls||0)*100);rg.value=cur;nb.value=cur;
+   const set=v=>{v=Math.max(-30,Math.min(200,Number(v)||0));sel.ls=v/100;rg.value=v;nb.value=v;applyItem(sel);};
+   rg.oninput=()=>set(rg.value);nb.onchange=()=>set(nb.value);
+   const rs=document.createElement('button');rs.textContent='0';rs.title='자간 초기화';rs.onclick=()=>set(0);
+   wrap.append(rg,nb,rs);row('자간(%)',wrap);}
   const c=document.createElement('input');c.type='color';c.value=sel.color;c.oninput=()=>{sel.color=c.value;applyItem(sel);};row('색',c);
   const b=document.createElement('button');b.textContent='굵게';b.className=sel.bold?'on':'';b.onclick=()=>{sel.bold=!sel.bold;applyItem(sel);b.className=sel.bold?'on':'';};
   const al=document.createElement('select');for(const [v,t] of [['left','왼쪽'],['center','가운데'],['right','오른쪽']]){const o=document.createElement('option');o.value=v;o.textContent=t;al.append(o);}al.value=sel.align;al.onchange=()=>{sel.align=al.value;applyItem(sel);};
