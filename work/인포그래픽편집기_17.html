@@ -95,15 +95,15 @@ main{flex:1;display:flex;min-height:0}
 #side{width:312px;background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;flex:none;min-height:0}
 #side h2{font-size:12px;font-weight:750;letter-spacing:.02em;color:var(--muted);margin:0;padding:10px 16px 8px;background:#f7faf8;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between}
 #side h2+#layers{border-top:0}
-#props{padding:12px 16px 14px;border-bottom:1px solid var(--line);display:grid;gap:8px;align-content:start;overflow:auto;flex:0 1 auto;max-height:62%;min-height:0}
+#props{padding:12px 16px 14px;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:8px;overflow:auto;flex:0 1 auto;max-height:62%;min-height:0}
 #props .row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
 #props .row label{width:68px;flex:none;font-size:12px;color:var(--muted);white-space:nowrap}
 #props input[type=number],#props select{width:96px}
 #props input[type=text]{flex:1;min-width:0;width:auto!important}
 #props textarea{width:100%;min-height:74px;resize:vertical;line-height:1.45}
-#props>*{min-height:min-content}
+#props>*{flex:none}
 #props .row:has(>button.primary){margin-top:4px;padding-top:10px;border-top:1px solid var(--line)}
-#props>button{justify-self:start}
+#props>button,#props>img{align-self:flex-start}
 .hint{font-size:12px;color:var(--muted);line-height:1.55}
 .sel-count{font-size:14px;font-weight:750;color:var(--ink)}
 #layers{flex:1;overflow:auto;padding:4px 0;min-height:132px}
