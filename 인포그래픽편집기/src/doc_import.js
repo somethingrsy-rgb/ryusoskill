@@ -43,7 +43,7 @@ async function openPdf(f){
   msg('PDF를 여는 중…');
   const lib=getPdfjs(),data=new Uint8Array(await f.arrayBuffer());
   const pdf=await lib.getDocument({data,useSystemFonts:true,isEvalSupported:false}).promise;
-  docInfo={kind:'pdf',pdf,pages:pdf.numPages,cur:1,cache:{},name:f.name};
+  $('txtMode').value='auto';docInfo={kind:'pdf',pdf,pages:pdf.numPages,cur:1,cache:{},name:f.name};
   clearItems();bgCanvas=null;pageUi();
   await loadPdfPage(1);
   setBusy(false);await runAnalysis();return;
