@@ -582,7 +582,7 @@ function renderProps(){
  if(multi.size>1){
   const n=document.createElement('div');n.style.cssText='font-size:13px;font-weight:700';n.textContent=multi.size+'개 선택됨';p.append(n);
   const h=document.createElement('div');h.style.cssText='font-size:12px;color:#52655c';h.textContent='Ctrl+C로 한 번에 복사하면 서로의 위치 그대로 그림 한 장으로 붙여넣어집니다. 끌면 함께 움직이고, Shift+클릭으로 더하거나 뺍니다.';p.append(h);
-  const cm=document.createElement('select');for(const [v,t] of [['white','흰색으로 채움 (한글·워드)'],['transparent','투명 유지 (PPT)'],['bg','그림 배경색으로 채움']]){const o=document.createElement('option');o.value=v;o.textContent=t;cm.append(o);}cm.value=copyMode;cm.style.width='100%';cm.onchange=()=>{copyMode=cm.value;cm.blur();try{localStorage.setItem('copyMode',copyMode);}catch(e){}};p.append(cm);
+  const cm=document.createElement('select');for(const [v,t] of [['white','흰색으로 채움 (한글·워드)'],['transparent','투명 유지 (PPT · Ctrl+Shift+C)'],['bg','그림 배경색으로 채움']]){const o=document.createElement('option');o.value=v;o.textContent=t;cm.append(o);}cm.value=copyMode;cm.style.width='100%';cm.onchange=()=>{copyMode=cm.value;cm.blur();try{localStorage.setItem('copyMode',copyMode);}catch(e){}};p.append(cm);
   const a=document.createElement('div');a.className='row';
   const cp=document.createElement('button');cp.textContent='함께 복사';cp.className='primary';cp.onclick=()=>copyMulti();
   const del=document.createElement('button');del.textContent='삭제';del.onclick=()=>deleteSel();
@@ -617,7 +617,7 @@ function renderProps(){
  const up=document.createElement('button');up.textContent='앞으로';up.onclick=()=>{const i=items.indexOf(sel);if(i<items.length-1){items.splice(i,1);items.splice(i+1,0,sel);rebuildDom();}};
  const dn=document.createElement('button');dn.textContent='뒤로';dn.onclick=()=>{const i=items.indexOf(sel);if(i>0){items.splice(i,1);items.splice(i-1,0,sel);rebuildDom();}};
  const del=document.createElement('button');del.textContent='삭제';del.onclick=()=>deleteSel();
- if(sel.type!=='text'){const cm=document.createElement('select');for(const [v,t] of [['white','흰색으로 채움 (한글·워드)'],['transparent','투명 유지 (PPT)'],['bg','그림 배경색으로 채움']]){const o=document.createElement('option');o.value=v;o.textContent=t;cm.append(o);}cm.value=copyMode;cm.onchange=()=>{copyMode=cm.value;cm.blur();try{localStorage.setItem('copyMode',copyMode);}catch(e){}};row('복사 배경',cm);cm.style.width='170px';}
+ if(sel.type!=='text'){const cm=document.createElement('select');for(const [v,t] of [['white','흰색으로 채움 (한글·워드)'],['transparent','투명 유지 (PPT · Ctrl+Shift+C)'],['bg','그림 배경색으로 채움']]){const o=document.createElement('option');o.value=v;o.textContent=t;cm.append(o);}cm.value=copyMode;cm.onchange=()=>{copyMode=cm.value;cm.blur();try{localStorage.setItem('copyMode',copyMode);}catch(e){}};row('복사 배경',cm);cm.style.width='170px';}
  const cp=document.createElement('button');cp.textContent='복사';cp.className='primary';cp.title='한글·PPT·워드에 붙여넣을 수 있게 복사 (Ctrl+C)';cp.onclick=()=>copySel();act.append(cp,dup,up,dn,del);p.append(act);
 }
 function applyItem(it){const el=itemEl(it);if(!el)return;if(it.type==='text')styleText(el,it);if(it.type==='rect')styleRect(el,it);place(el,it);}
@@ -820,7 +820,7 @@ function textHtml(it){
  return `<span style="font-family:${fam};font-size:${pt}pt;color:${it.color};font-weight:${it.bold?700:400};text-align:${it.align}">${esc(it.text).replace(/\n/g,'<br>')}</span>`;
 }
 function legacyCopy(text){const t=document.createElement('textarea');t.value=text;t.style.cssText='position:fixed;left:-999px';document.body.append(t);t.select();let ok=false;try{ok=document.execCommand('copy');}catch(e){}t.remove();return ok;}
-let copyMode='white';
+let copyMode='white',forceMode=null;
 try{copyMode=localStorage.getItem('copyMode')||'white';}catch(e){}
 /* 한글 등은 클립보드 PNG의 투명 부분을 검게 보여주므로, 기본은 투명한 곳을 흰색으로 채워서 복사한다 */
 function bgColorAround(it){
@@ -830,7 +830,7 @@ function bgColorAround(it){
  const med=a=>a.sort((p,q)=>p-q)[a.length>>1];return `rgb(${med(r)},${med(g)},${med(b)})`;
 }
 function flatten(c,it){
- if(copyMode==='transparent')return c;
+ if(copyMode==='transparent'||forceMode==='transparent')return c;
  const o=mkCanvas(c.width,c.height),x=o.getContext('2d');
  x.fillStyle=copyMode==='bg'&&it&&bgCanvas?bgColorAround(it):'#ffffff';x.fillRect(0,0,o.width,o.height);x.drawImage(c,0,0);return o;
 }
@@ -869,7 +869,8 @@ window.addEventListener('keydown',e=>{
  if(!(e.ctrlKey||e.metaKey)||e.key.toLowerCase()!=='c'||!sel)return;
  const t=e.target;if(t.closest&&t.closest('input,textarea,select'))return;
  if(document.activeElement?.isContentEditable)return;
- e.preventDefault();copySel();
+ e.preventDefault();
+ if(e.shiftKey){forceMode='transparent';copySel().finally(()=>{forceMode=null;});}else copySel();
 });
 // 브라우저 메뉴의 ‘복사’ 등으로 copy 이벤트가 오는 경우도 같은 동작
 document.addEventListener('copy',e=>{
