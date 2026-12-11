@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>그림 분리 편집기</title>
+<meta name="claude:search" content="AI로 그린 포스터·카드뉴스·인포그래픽 그림을 올리면 글자와 그림 조각, 네모 박스로 자동 분리하는 편집기입니다. 글자는 직접 고치고, 조각과 박스는 끌어서 옮기거나 크기를 바꾼 뒤 이미지로 저장합니다. 이미지 편집기, 레이아웃 분리, OCR 텍스트 편집 도구와 비슷합니다.">
 <style>
 :root{--navy:#142b27;--green:#245d49;--mint:#e9f2eb;--line:#d8e1d9;--ink:#182923;--muted:#52655c;--sel:#1a73e8}
 *{box-sizing:border-box}
@@ -53,6 +54,15 @@ main{flex:1;display:flex;min-height:0}
 .li button{padding:0 6px;border:0;background:none;font-size:15px}
 #msg{padding:8px 14px;font-size:12px;color:var(--muted);border-top:1px solid var(--line);min-height:40px}
 progress{width:100%}
+.item{touch-action:none}
+@media(max-width:820px){
+ header{padding:6px 8px;gap:6px;flex-wrap:nowrap;overflow-x:auto;white-space:nowrap}header>*{flex:none}header h1{display:none}header .sp{display:none}header:not(.open) label{display:none}#more{display:inline-block!important}header.open{flex-wrap:wrap;overflow:visible}header h1{font-size:15px}header button{padding:5px 8px;font-size:13px}
+ header label{font-size:11px}header input[type=range]{width:64px}
+ main{flex-direction:column}
+ #side{width:100%;max-height:34vh;border-left:0;border-top:1px solid var(--line);flex:none}
+ #view{min-height:0}
+ #drop{inset:8px}#drop strong{font-size:18px}
+}
 </style>
 </head>
 <body>
@@ -71,6 +81,7 @@ progress{width:100%}
  <label>배율 <input id="zoom" type="range" min="20" max="200" value="100"><span id="zoomV">100%</span></label>
  <button id="dlPng" disabled>PNG 저장</button>
  <button id="dlHtml" disabled>HTML 저장</button>
+ <button id="more" style="display:none">설정</button>
 </header>
 <main>
  <div id="view">
@@ -86,7 +97,7 @@ progress{width:100%}
  </aside>
 </main>
 <input id="file" type="file" accept="image/*" hidden>
-<script type="application/octet-stream" id="b_lib">@@LIB@@</script>
+<script>@@LIBTEXT@@</script>
 <script type="application/octet-stream" id="b_worker">@@WORKER@@</script>
 <script type="application/octet-stream" id="b_core">@@CORE@@</script>
 <script type="application/octet-stream" id="b_lang">@@LANG@@</script>
@@ -105,8 +116,7 @@ let tessReady=null;
 async function getWorker(){
  if(ocrWorker)return ocrWorker;
  tessReady??=(async()=>{
-  const libURL=URL.createObjectURL(new Blob([b64('b_lib')],{type:'text/javascript'}));
-  await new Promise((ok,no)=>{const s=document.createElement('script');s.src=libURL;s.onload=ok;s.onerror=()=>no(new Error('OCR 라이브러리를 불러오지 못했습니다'));document.head.append(s);});
+  if(!window.Tesseract)throw new Error('OCR 라이브러리를 불러오지 못했습니다');
   // 워커 안에서 언어 데이터 요청을 가로채 내장 데이터로 응답한다
   const langB64=$('b_lang').textContent.trim();
   const pre=`const __L=Uint8Array.from(atob("${langB64}"),c=>c.charCodeAt(0));const __f=self.fetch;self.fetch=(u,...a)=>String(u).indexOf('offline.local')>=0?Promise.resolve(new Response(__L,{status:200})):__f(u,...a);\n`;
@@ -146,6 +156,7 @@ for(const id of ['conf','tol','gap'])$(id).oninput=e=>$(id+'V').textContent=e.ta
 
 /* ---------- 분석 ---------- */
 $('analyze').onclick=()=>runAnalysis();
+$('more').onclick=()=>document.querySelector('header').classList.toggle('open');
 function setBusy(b){busy=b;for(const id of ['open','analyze','tCut','tOcr','splitAll','addText','dlPng','dlHtml'])$(id).disabled=b||(id!=='open'&&!src);}
 async function runAnalysis(){
  if(!src||busy)return;setBusy(true);clearItems();
@@ -487,7 +498,7 @@ function showSel(){
  for(const e of stage.querySelectorAll('.item.sel'))e.classList.remove('sel');
  if(!sel)return;const el=itemEl(sel);if(!el)return;el.classList.add('sel');
  if(el.isContentEditable)return;
- const s=10/zoom;
+ const s=(matchMedia('(pointer:coarse)').matches?24:10)/zoom;
  for(const [k,cx,cy] of [['nw',0,0],['n',.5,0],['ne',1,0],['e',1,.5],['se',1,1],['s',.5,1],['sw',0,1],['w',0,.5]]){
   const h=document.createElement('div');h.className='h';h.dataset.k=k;h.style.cssText=`width:${s}px;height:${s}px;left:calc(${cx*100}% - ${s/2}px);top:calc(${cy*100}% - ${s/2}px);cursor:${k.length===2?(k==='nw'||k==='se'?'nwse':'nesw'):(k==='n'||k==='s'?'ns':'ew')}-resize;border-width:${2/zoom}px`;
   el.append(h);
@@ -572,10 +583,10 @@ stage.addEventListener('dblclick',e=>{
 });
 
 /* ---------- 직접 자르기 / 글자 영역 지정 ---------- */
-function setTool(t){tool=tool===t?null:t;$('tCut').classList.toggle('on',tool==='cut');$('tOcr').classList.toggle('on',tool==='ocr');stage.style.cursor=tool?'crosshair':'';if(tool)msg(tool==='cut'?'그림 위를 끌어서 잘라낼 영역을 지정하세요. 이미 잘라낸 조각 위에서 끌면 그 조각 안에서 나눕니다. (Esc 취소)':'글자가 있는 곳을 끌어서 지정하세요. (Esc 취소)');}
+function setTool(t){tool=tool===t?null:t;stage.style.touchAction=tool?'none':'';$('tCut').classList.toggle('on',tool==='cut');$('tOcr').classList.toggle('on',tool==='ocr');stage.style.cursor=tool?'crosshair':'';if(tool)msg(tool==='cut'?'그림 위를 끌어서 잘라낼 영역을 지정하세요. 이미 잘라낸 조각 위에서 끌면 그 조각 안에서 나눕니다. (Esc 취소)':'글자가 있는 곳을 끌어서 지정하세요. (Esc 취소)');}
 $('splitAll').onclick=splitAll;$('tCut').onclick=()=>setTool('cut');$('tOcr').onclick=()=>setTool('ocr');
 function startRubber(e){
- e.preventDefault();const [sx,sy]=pt(e),rb=$('rubber');rb.style.display='block';
+ e.preventDefault();stage.style.touchAction='none';const [sx,sy]=pt(e),rb=$('rubber');rb.style.display='block';
  const box=ev=>{const [px,py]=pt(ev);return [Math.round(clamp(Math.min(sx,px),0,W)),Math.round(clamp(Math.min(sy,py),0,H)),Math.round(clamp(Math.max(sx,px),0,W)),Math.round(clamp(Math.max(sy,py),0,H))];};
  const draw=ev=>{const [a,b,c,d]=box(ev);Object.assign(rb.style,{left:a*zoom+'px',top:b*zoom+'px',width:(c-a)*zoom+'px',height:(d-b)*zoom+'px'});};
  draw(e);
@@ -666,7 +677,20 @@ $('addText').onclick=()=>{
 };
 
 /* ---------- 저장 ---------- */
-function dl(url,name){const a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();}
+async function dl(url,name){
+ let blob=null;
+ try{blob=await (await fetch(url)).blob();}catch(e){}
+ try{const d=await window.claude?.use?.('downloads');if(d&&blob){await d.save({filename:name,data:blob});return;}}catch(e){}
+ if(window.top!==window&&blob){showSave(blob,name);return;}   // 미리보기 프레임 안: 다운로드가 막혀 있어 화면에 보여준다
+ const a=document.createElement('a');a.href=url;a.download=name;document.body.append(a);a.click();a.remove();
+}
+async function showSave(blob,name){
+ const ov=document.createElement('div');ov.style.cssText='position:fixed;inset:0;background:#000b;z-index:99;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:14px';
+ const box=document.createElement('div');box.style.cssText='background:#fff;border-radius:12px;padding:14px;max-width:96vw;max-height:92vh;overflow:auto;display:flex;flex-direction:column;gap:10px;align-items:center';
+ if(/^image\//.test(blob.type)){const im=document.createElement('img');im.src=URL.createObjectURL(blob);im.style.cssText='max-width:100%;max-height:68vh;object-fit:contain;border:1px solid #ccd';const t=document.createElement('div');t.textContent='이미지를 길게 누르거나 오른쪽 클릭해서 저장하세요.';box.append(t,im);}
+ else{const text=await blob.text(),ta=document.createElement('textarea');ta.value=text;ta.readOnly=true;ta.style.cssText='width:80vw;height:40vh';const b=document.createElement('button');b.textContent='HTML 코드 복사';b.onclick=async()=>{try{await navigator.clipboard.writeText(text);b.textContent='복사했습니다';}catch(e){ta.select();b.textContent='선택됨 — 직접 복사하세요';}};const t=document.createElement('div');t.textContent=name;box.append(t,b,ta);}
+ const c=document.createElement('button');c.textContent='닫기';c.onclick=()=>ov.remove();box.append(c);ov.append(box);document.body.append(ov);
+}
 const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 function layoutCss(it){return `left:${it.x}px;top:${it.y}px;width:${it.w}px;`;}
 function textCss(it){return `font-size:${it.size}px;color:${it.color};font-weight:${it.bold?700:400};text-align:${it.align};font-family:${(it.font||FONT).replace(/"/g,"'")};min-height:${it.h}px;`;}

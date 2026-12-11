@@ -6,8 +6,8 @@ nm = os.environ.get('NM') or sys.argv[1]
 rd = lambda p: open(os.path.join(nm, p), 'rb').read()
 b = lambda d: base64.b64encode(d).decode()
 html = open(os.path.join(os.path.dirname(__file__), 'src/editor.html'), encoding='utf-8').read()
+html = html.replace('@@LIBTEXT@@', rd('tesseract.js/dist/tesseract.min.js').decode('utf-8'))
 for k, v in {
-  '@@LIB@@': rd('tesseract.js/dist/tesseract.min.js'),
   '@@WORKER@@': rd('tesseract.js/dist/worker.min.js'),
   '@@CORE@@': rd('tesseract.js-core/tesseract-core-lstm.wasm.js'),
   '@@LANG@@': rd('@tesseract.js-data/kor/4.0.0_best_int/kor.traineddata.gz'),
