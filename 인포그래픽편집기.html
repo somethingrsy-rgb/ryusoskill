@@ -75,7 +75,7 @@ progress{width:100%}
  <select id="txtMode" title="글자를 어떻게 처리할지 (바꾼 뒤 ‘다시 분석’)"><option value="auto">글자: 수정 가능 (자동)</option><option value="keep">글자: 원본 그대로 (그림)</option></select>
  <button id="undoBtn" disabled title="실행 취소 (Ctrl+Z)">↶ 실행 취소</button><button id="redoBtn" disabled title="다시 실행 (Ctrl+Y)">↷</button>
  <button id="analyze" disabled>다시 분석</button>
- <label>글자 신뢰도 <input id="conf" type="range" min="20" max="90" value="65"><span id="confV">65</span></label>
+ <label>글자 신뢰도 <input id="conf" type="range" min="20" max="90" value="40"><span id="confV">40</span></label>
  <label>분리 민감도 <input id="tol" type="range" min="6" max="40" value="18"><span id="tolV">18</span></label>
  <label>묶는 거리 <input id="gap" type="range" min="0" max="16" value="5"><span id="gapV">5</span></label>
  <span class="sp"></span>
@@ -238,6 +238,11 @@ async function runAnalysis0(){
   }
   msg('조각을 나누는 중…');await new Promise(r=>setTimeout(r,20));
   segment(lines);
+  if(!presetLines&&$('txtMode').value!=='keep'){
+   msg('글자로 인식되지 못한 조각을 다시 읽는 중…');
+   const extra=await residualOcr(lines);
+   if(extra.length){clearItems();segment(lines.concat(extra));}
+  }
   msg(`완료: 네모 박스 ${items.filter(i=>i.type==='rect').length}개 · 글자 ${items.filter(i=>i.type==='text').length}개 · 그림 조각 ${items.filter(i=>i.type==='img').length}개. 조각이 잘못 나뉘었으면 위쪽 슬라이더를 바꿔 ‘다시 분석’을 누르거나, ‘영역 직접 자르기’를 쓰세요.`);
  }catch(e){console.error(e);msg('분석 실패: '+(e.message||e));}
  setBusy(false);
@@ -259,10 +264,47 @@ function ocrLines(data,sc,ox,oy,minConf){
     text:g.map((w,i)=>(i&&!w.join?' ':'')+w.text.trim()).join(''),conf:g.reduce((a,w)=>a+w.confidence,0)/g.length};
    o.score=o.conf-40*Math.abs(Math.log(Math.max(1,(o.y1-o.y0)*sc)/32));
    const len=o.text.replace(/\s/g,'').length;
-   if(o.x1-o.x0>6&&o.y1-o.y0>6&&len>=2&&o.conf>=minConf+8&&!(len<=2&&o.conf<85)&&!/^[\d().,\s]{1,5}$/.test(o.text))out.push(o);
+   if(o.x1-o.x0>6&&o.y1-o.y0>6&&len>=2&&!(len<=2&&o.conf<85)&&!/^[\d().,\s]{1,5}$/.test(o.text))out.push(o);
   }
  }
  return dedupeLines(out);
+}
+/* 글자로 인식되지 못하고 그림 조각으로 남은 것 중 글자처럼 생긴 것을 한 줄 단위로 다시 읽는다 */
+async function residualOcr(lines){
+ const worker=await getWorker();
+ const pcs=items.filter(i=>i.type==='img'&&!i.isOrig&&i.h>=9&&i.h<=110&&i.w>=8&&i.w<=W*.9).sort((a,b)=>a.y-b.y||a.x-b.x);
+ const cl=[];
+ for(const p of pcs){
+  const m=cl.find(c=>{const ch=c.y1-c.y0,ov=Math.min(c.y1,p.y+p.h)-Math.max(c.y0,p.y);return ov>.5*Math.min(ch,p.h)&&Math.abs(ch-p.h)<Math.max(ch,p.h)*.7&&p.x-c.x1<Math.max(ch,p.h)*1.3&&p.x-c.x1>-4;});
+  if(m){m.x0=Math.min(m.x0,p.x);m.x1=Math.max(m.x1,p.x+p.w);m.y0=Math.min(m.y0,p.y);m.y1=Math.max(m.y1,p.y+p.h);m.n++;}
+  else cl.push({x0:p.x,y0:p.y,x1:p.x+p.w,y1:p.y+p.h,n:1});
+ }
+ const out=[];
+ const covered=c=>lines.some(l=>{const iw=Math.min(c.x1,l.x1)-Math.max(c.x0,l.x0),ih=Math.min(c.y1,l.y1)-Math.max(c.y0,l.y0);return iw>0&&ih>0&&iw*ih>.4*(c.x1-c.x0)*(c.y1-c.y0);});
+ let k=0;
+ for(const c of cl){
+  const w=c.x1-c.x0,h=c.y1-c.y0;
+  if(w<16||h<9||w/h<1.1)continue;
+  if(++k>220)break;
+  const ax=Math.max(0,Math.floor(c.x0)),bx=Math.min(W,Math.ceil(c.x1)),ay=Math.max(0,Math.floor(c.y0)),by=Math.min(H,Math.ceil(c.y1));
+  // 조각 안에 여러 줄이 있으면 가로로 훑어서 줄 단위로 자른다
+  const [br,bg,bb]=ringBg(ax,ay,bx-1,by-1),dd=srcData.data,prof=[];
+  for(let y=ay;y<by;y++){let n=0;for(let x=ax;x<bx;x++)if(dist2(dd,(y*W+x)*4,br,bg,bb)>45*45)n++;prof.push(n);}
+  const bands=[];let st=-1,gap=0;
+  for(let i=0;i<=prof.length;i++){const on=i<prof.length&&prof[i]>=2;if(on){if(st<0)st=i;gap=0;}else if(st>=0){gap++;if(gap>=3||i===prof.length){bands.push([st,i-gap]);st=-1;gap=0;}}}
+  for(const [y0b,y1b] of bands){
+   const bh=y1b-y0b+1;if(bh<8||covered({x0:ax,x1:bx,y0:ay+y0b,y1:ay+y1b+1}))continue;
+   const pad=Math.max(4,Math.round(bh*.25)),a=Math.max(0,ax-pad),b=Math.max(0,ay+y0b-pad),e=Math.min(W,bx+pad),f=Math.min(H,ay+y1b+1+pad);
+   const sc=clamp(40/bh,.8,3),cc=mkCanvas(Math.round((e-a)*sc),Math.round((f-b)*sc)),x=cc.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(src,a,b,e-a,f-b,0,0,cc.width,cc.height);
+   try{
+    await worker.setParameters({tessedit_pageseg_mode:'7'});
+    const res=await worker.recognize(cc);
+    for(const l of ocrLines(res.data,sc,a,b,45)){const good=(l.text.match(/[가-힣A-Za-z0-9]/g)||[]).length/Math.max(1,l.text.replace(/\s/g,'').length);if(!covered(l)&&l.conf>=62&&good>=.7)out.push(l);}
+   }catch(err){}
+  }
+ }
+ try{await worker.setParameters({tessedit_pageseg_mode:'3'});}catch(err){}
+ return out;
 }
 function dedupeLines(out){
  out.sort((a,b)=>b.score-a.score);const kept=[];
@@ -413,6 +455,15 @@ function strokeRatio(x0,y0,x1,y1,br,bg,bb,lh){
 }
 function segment(lines){
  lines=lines.map(tightenLine).filter(l=>l&&l.x1-l.x0>4&&l.y1-l.y0>5);
+ // 같은 줄에서 이웃한 조각(단어 묶음)은 한 줄로 합친다 — 한 문장이 반은 글자, 반은 그림이 되지 않도록
+ {lines.sort((a,b)=>a.x0-b.x0);const out=[];
+  for(const l of lines){
+   const h=l.y1-l.y0;
+   const m=out.find(o=>{const oh=o.y1-o.y0,ov=Math.min(o.y1,l.y1)-Math.max(o.y0,l.y0);return ov>.6*Math.min(oh,h)&&Math.abs(oh-h)<.35*Math.max(oh,h)&&l.x0-o.x1<.8*Math.max(oh,h)&&l.x0-o.x1>-.3*h;});
+   if(m){m.text=m.text+' '+l.text;m.x1=Math.max(m.x1,l.x1);m.y0=Math.min(m.y0,l.y0);m.y1=Math.max(m.y1,l.y1);m.conf=Math.min(m.conf||100,l.conf||100);}
+   else out.push({...l});
+  }
+  lines=out;}
  for(const l of lines){const x0=Math.floor(l.x0),y0=Math.floor(l.y0),x1=Math.ceil(l.x1)-1,y1=Math.ceil(l.y1)-1,[br,bg,bb]=ringBg(x0,y0,x1,y1);l.stroke=strokeRatio(x0,y0,x1,y1,br,bg,bb,l.y1-l.y0);}
  const d=srcData.data;
  flat=findFlat(Number($('tol').value),Math.max(800,Math.round(W*H*.0008)));
@@ -437,8 +488,7 @@ function segment(lines){
    const tot=Math.max(1,cand.length);b.multi=col1/tot>.12&&col2/tot>.12;
    const wl=b.text.split('\n').reduce((a,l)=>measure(l,b.bold)>measure(a,b.bold)?l:a,'');
    const sz=Math.max(4,b.lh*.86),nat=measure(wl,b.bold)*sz/100,ng=[...wl].length,bwid=b.x1-b.x0;
-   b.skip=b.multi||(ng>1&&Math.abs((bwid-nat)/(ng-1))>sz*.45)||(nat>0&&bwid/nat>2.2)||(nat>0&&bwid/nat<.45);}
-  {const tk=b.text.split(/\s+/).filter(Boolean);if(tk.length>=4&&tk.filter(t=>[...t].length===1).length/tk.length>.6)b.skip=true;}
+   b.skip=false;}
   if(b.skip||$('txtMode').value==='keep'){b.skip=true;continue;}
   for(const [p] of cand)textMask[p]=1;
   for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++)textZone[y*W+x]=1;
