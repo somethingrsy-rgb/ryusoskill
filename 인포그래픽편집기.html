@@ -80,7 +80,7 @@ progress{width:100%}
  <button id="tOcr" disabled title="글자가 있는 곳을 끌어서 지정하면 글자로 바꿉니다">글자 영역 지정</button>
  <button id="addText" disabled>글자 추가</button>
  <label>배율 <input id="zoom" type="range" min="20" max="200" value="100"><span id="zoomV">100%</span></label>
- <select id="cmTop" title="복사할 때 투명한 부분을 어떻게 할지 (Ctrl+Shift+C 또는 Alt+C는 반대로 한 번만 복사)"><option value="transparent">복사: 투명 (PPT)</option><option value="white">복사: 흰색 (한글·워드)</option><option value="bg">복사: 배경색</option></select> <button id="copyAll" disabled title="그림 전체를 이미지로 복사합니다">전체 복사</button>
+ <select id="cmTop" title="복사할 때 투명한 부분을 어떻게 할지 (Ctrl+Shift+C 또는 Alt+C는 반대로 한 번만 복사)"><option value="transparent">복사: 투명 (PPT)</option><option value="hwp">복사: 투명 · 한글용</option><option value="white">복사: 흰색 (한글·워드)</option><option value="bg">복사: 배경색</option></select> <button id="copyAll" disabled title="그림 전체를 이미지로 복사합니다">전체 복사</button>
  <button id="dlPng" disabled>PNG 저장</button>
  <button id="dlHtml" disabled>HTML 저장</button>
  <button id="more" style="display:none">설정</button>
@@ -605,7 +605,7 @@ function renderProps(){
  if(multi.size>1){
   const n=document.createElement('div');n.style.cssText='font-size:13px;font-weight:700';n.textContent=multi.size+'개 선택됨';p.append(n);
   const h=document.createElement('div');h.style.cssText='font-size:12px;color:#52655c';h.textContent='Ctrl+C로 한 번에 복사하면 서로의 위치 그대로 그림 한 장으로 붙여넣어집니다. 끌면 함께 움직이고, Shift+클릭으로 더하거나 뺍니다.';p.append(h);
-  const cm=document.createElement('select');for(const [v,t] of [['white','흰색으로 채움 (한글·워드)'],['transparent','투명 유지 (PPT)'],['bg','그림 배경색으로 채움']]){const o=document.createElement('option');o.value=v;o.textContent=t;cm.append(o);}cm.value=copyMode;cm.style.width='100%';cm.onchange=()=>{setCopyMode(cm.value);cm.blur();};p.append(cm);
+  const cm=document.createElement('select');for(const [v,t] of [['white','흰색으로 채움 (한글·워드)'],['transparent','투명 유지 (PPT)'],['hwp','투명 · 한글용 (그림+HTML)'],['bg','그림 배경색으로 채움']]){const o=document.createElement('option');o.value=v;o.textContent=t;cm.append(o);}cm.value=copyMode;cm.style.width='100%';cm.onchange=()=>{setCopyMode(cm.value);cm.blur();};p.append(cm);
   const a=document.createElement('div');a.className='row';
   const cp=document.createElement('button');cp.textContent='함께 복사';cp.className='primary';cp.onclick=()=>copyMulti();
   const del=document.createElement('button');del.textContent='삭제';del.onclick=()=>deleteSel();
@@ -640,7 +640,7 @@ function renderProps(){
  const up=document.createElement('button');up.textContent='앞으로';up.onclick=()=>{const i=items.indexOf(sel);if(i<items.length-1){items.splice(i,1);items.splice(i+1,0,sel);rebuildDom();}};
  const dn=document.createElement('button');dn.textContent='뒤로';dn.onclick=()=>{const i=items.indexOf(sel);if(i>0){items.splice(i,1);items.splice(i-1,0,sel);rebuildDom();}};
  const del=document.createElement('button');del.textContent='삭제';del.onclick=()=>deleteSel();
- if(sel.type!=='text'){const cm=document.createElement('select');for(const [v,t] of [['white','흰색으로 채움 (한글·워드)'],['transparent','투명 유지 (PPT)'],['bg','그림 배경색으로 채움']]){const o=document.createElement('option');o.value=v;o.textContent=t;cm.append(o);}cm.value=copyMode;cm.onchange=()=>{setCopyMode(cm.value);cm.blur();};row('복사 배경',cm);cm.style.width='170px';}
+ if(sel.type!=='text'){const cm=document.createElement('select');for(const [v,t] of [['white','흰색으로 채움 (한글·워드)'],['transparent','투명 유지 (PPT)'],['hwp','투명 · 한글용 (그림+HTML)'],['bg','그림 배경색으로 채움']]){const o=document.createElement('option');o.value=v;o.textContent=t;cm.append(o);}cm.value=copyMode;cm.onchange=()=>{setCopyMode(cm.value);cm.blur();};row('복사 배경',cm);cm.style.width='170px';}
  const cp=document.createElement('button');cp.textContent='복사';cp.className='primary';cp.title='한글·PPT·워드에 붙여넣을 수 있게 복사 (Ctrl+C)';cp.onclick=()=>copySel();act.append(cp,dup,up,dn,del);p.append(act);
 }
 function applyItem(it){const el=itemEl(it);if(!el)return;if(it.type==='text')styleText(el,it);if(it.type==='rect')styleRect(el,it);place(el,it);}
@@ -855,13 +855,19 @@ function bgColorAround(it){
  const med=a=>a.sort((p,q)=>p-q)[a.length>>1];return `rgb(${med(r)},${med(g)},${med(b)})`;
 }
 function flatten(c,it){
- const mode=forceMode||copyMode;if(mode==='transparent')return c;
+ const mode=forceMode||copyMode;if(mode==='transparent'||mode==='hwp')return c;
  const o=mkCanvas(c.width,c.height),x=o.getContext('2d');
  x.fillStyle=mode==='bg'&&it&&bgCanvas?bgColorAround(it):'#ffffff';x.fillRect(0,0,o.width,o.height);x.drawImage(c,0,0);return o;
 }
 async function copyImage(canvas,name,it){
  const blob=await toBlob(it?flatten(canvas,it):canvas);
- try{await navigator.clipboard.write([new ClipboardItem({'image/png':blob})]);msg('복사했습니다. 한글·PPT·워드에서 붙여넣기(Ctrl+V) 하세요.');}
+ try{
+  const data={'image/png':blob};
+  if((forceMode||copyMode)==='hwp'){
+   const b64=await new Promise(r=>{const f=new FileReader();f.onload=()=>r(f.result);f.readAsDataURL(blob);});
+   data['text/html']=new Blob([`<html><body><!--StartFragment--><img src="${b64}" width="${Math.round(canvas.width)}" height="${Math.round(canvas.height)}"><!--EndFragment--></body></html>`],{type:'text/html'});
+  }
+  await navigator.clipboard.write([new ClipboardItem(data)]);msg('복사했습니다. 한글·PPT·워드에서 붙여넣기(Ctrl+V) 하세요.');}
  catch(e){showSave(blob,name+'.png','이 환경에서는 바로 복사할 수 없습니다. 아래 이미지를 길게 누르거나 오른쪽 클릭 → ‘이미지 복사’ 하세요.');}
 }
 async function copyMulti(){
