@@ -630,6 +630,12 @@ function renderProps(){
   const lk=document.createElement('label');lk.style.cssText='display:flex;gap:6px;align-items:center;font-size:13px';const cb=document.createElement('input');cb.type='checkbox';cb.checked=sel.lock!==false;cb.onchange=()=>{sel.lock=cb.checked;};lk.append(cb,'가로세로 비율 유지');p.append(lk);
   const sp=document.createElement('button');sp.textContent='요소별로 쪼개기';sp.title='이 조각 안에서 떨어져 있는 그림들을 각각 따로 분리합니다';sp.onclick=()=>splitPiece(sel);p.append(sp);
   const sv=document.createElement('button');sv.textContent='이 조각만 PNG로 저장';sv.onclick=()=>dl(sel.canvas.toDataURL('image/png'),sel.name+'.png');p.append(sv);
+  {const url=sel.canvas.toDataURL('image/png'),fn=(sel.name||'조각')+'.png';
+   const im=document.createElement('img');im.src=url;im.draggable=true;im.title='이 그림을 한글·워드 문서로 끌어다 놓으세요 (투명 유지)';
+   im.style.cssText='max-width:100%;max-height:90px;object-fit:contain;cursor:grab;border:1px dashed #6a9;border-radius:6px;padding:4px;background:repeating-conic-gradient(#ddd 0 25%,#fff 0 50%) 0 0/12px 12px';
+   im.addEventListener('dragstart',e=>{e.dataTransfer.effectAllowed='copy';e.dataTransfer.setData('DownloadURL','image/png:'+fn+':'+url);e.dataTransfer.setData('text/uri-list',url);});
+   const cap=document.createElement('div');cap.style.cssText='font-size:12px;color:#456';cap.textContent='↑ 이 그림을 한글·워드 문서로 끌어다 놓으면 투명 그대로 들어갑니다';
+   p.append(im,cap);}
  }
  if(sel.type!=='text'){
   const size=(key)=>{const i=document.createElement('input');i.type='number';i.min=4;i.value=Math.round(sel[key]*10)/10;i.onchange=()=>{const v=Math.max(4,Number(i.value)),ratio=sel.h/sel.w;sel[key]=v;if(sel.type==='img'&&sel.lock!==false){if(key==='w')sel.h=v*ratio;else sel.w=v/ratio;}applyItem(sel);renderProps();};return i;};
