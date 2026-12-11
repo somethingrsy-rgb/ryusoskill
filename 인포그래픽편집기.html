@@ -88,6 +88,8 @@ progress{width:100%}
  <select id="cmTop" title="복사할 때 투명한 부분을 어떻게 할지 (Ctrl+Shift+C 또는 Alt+C는 반대로 한 번만 복사)"><option value="transparent">복사: 투명 (PPT)</option><option value="hwp">복사: 투명 · 한글용</option><option value="white">복사: 흰색 (한글·워드)</option><option value="bg">복사: 배경색</option></select> <button id="copyAll" disabled title="그림 전체를 이미지로 복사합니다">전체 복사</button>
  <button id="dlPng" disabled>PNG 저장</button>
  <button id="dlHtml" disabled>HTML 저장</button>
+ <select id="pptTxt" title="PPT로 저장할 때 글자를 어떻게 넣을지 (다른 쪽은 숨김 상태로 같이 들어갑니다)"><option value="text">PPT 글자: 편집 가능한 글자</option><option value="orig">PPT 글자: 원본 모양(그림)</option></select>
+ <button id="dlPptx" disabled>PPT 저장</button>
  <button id="more" style="display:none">설정</button>
 </header>
 <main>
@@ -218,7 +220,7 @@ for(const id of ['conf','tol','gap'])$(id).oninput=e=>$(id+'V').textContent=e.ta
 /* ---------- 분석 ---------- */
 $('analyze').onclick=()=>runAnalysis();
 $('more').onclick=()=>document.querySelector('header').classList.toggle('open');
-function setBusy(b){busy=b;if(typeof undoUi==='function')undoUi();for(const id of ['pgPrev','pgNext','pgSel'])if($(id))$(id).disabled=b;for(const id of ['open','analyze','tCut','tDel','tOcr','splitAll','addText','copyAll','dlPng','dlHtml'])$(id).disabled=b||(id!=='open'&&!src);}
+function setBusy(b){busy=b;if(typeof undoUi==='function')undoUi();for(const id of ['pgPrev','pgNext','pgSel'])if($(id))$(id).disabled=b;for(const id of ['open','analyze','tCut','tDel','tOcr','splitAll','addText','copyAll','dlPng','dlHtml','dlPptx'])$(id).disabled=b||(id!=='open'&&!src);}
 async function runAnalysis(){await runAnalysis0();undoReset();}
 async function runAnalysis0(){
  if((!src&&!(docInfo&&docInfo.kind==='pptx'))||busy)return;setBusy(true);clearItems();
@@ -1443,6 +1445,95 @@ async function loadPptxSlide(n){
  const note=(r.skipped?` 표·차트 등 ${r.skipped}개는 가져오지 못했습니다.`:'')+(r.simplified?` 특수 도형 ${r.simplified}개는 사각형으로 단순화했습니다.`:'');
  msg(`슬라이드 ${n}: 네모 박스 ${items.filter(i=>i.type==='rect').length}개 · 글자 ${items.filter(i=>i.type==='text').length}개 · 그림 ${items.filter(i=>i.type==='img').length}개를 분리했습니다.`+note);
 }
+
+/* ---------- PPTX 로 저장 (레이어마다 따로 선택·편집 가능) ---------- */
+async function exportPptx(){
+ if(!bgCanvas&&!items.length){msg('먼저 그림을 열어 주세요.');return;}
+ if(!window.fflate){msg('압축 라이브러리를 불러오지 못했습니다.');return;}
+ const asText=$('pptTxt').value==='text';
+ setBusy(true);msg('PPT 파일을 만드는 중…');
+ try{
+  const SW=12192000,f=SW/W,SH=Math.round(H*f),E=v=>Math.round(v*f);
+  const xe=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,'');
+  const hex=c=>String(c).replace('#','').toUpperCase().padStart(6,'0').slice(0,6);
+  const u8=s=>fflate.strToU8(s);
+  const media={},rels=[];let sid=1;
+  const png=async c=>new Uint8Array(await (await toBlob(c)).arrayBuffer());
+  const addMedia=async c=>{const n=Object.keys(media).length+1;media['ppt/media/image'+n+'.png']=await png(c);const rid='rId'+(n+1);rels.push(`<Relationship Id="${rid}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/image${n}.png"/>`);return rid;};
+  const xfrm=(x,y,w,h)=>`<a:xfrm><a:off x="${E(x)}" y="${E(y)}"/><a:ext cx="${Math.max(1,E(w))}" cy="${Math.max(1,E(h))}"/></a:xfrm>`;
+  const nv=(name,hidden)=>`<p:cNvPr id="${++sid}" name="${xe(name)}"${hidden?' hidden="1"':''}/>`;
+  const out=[];
+  // 배경(글자·그림을 뺀 바탕)
+  if(bgCanvas){const rid=await addMedia(bgCanvas);out.push(`<p:pic><p:nvPicPr>${nv('배경',false)}<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${xfrm(0,0,W,H)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`);}
+  const fontName=it=>{const m=(it.font||FONT).match(/"([^"]+)"|([A-Za-z][A-Za-z ]+)/);return m?(m[1]||m[2]):'맑은 고딕';};
+  // 서로 많이 겹친 글자 상자(제목이 조각조각 인식된 경우 등)는 큰 쪽만 글자로 쓰고 나머지는 원본 그림으로 둔다
+  const dropText=new Set();
+  {const tx=items.filter(i=>i.type==='text'&&i.vis).sort((a,b)=>b.w*b.h-a.w*a.h),kept=[];
+   for(const t of tx){const ar=t.w*t.h;const bad=kept.some(q=>{const iw=Math.min(t.x+t.w,q.x+q.w)-Math.max(t.x,q.x),ih=Math.min(t.y+t.h,q.y+q.h)-Math.max(t.y,q.y);return iw>0&&ih>0&&iw*ih>.3*ar;});if(bad)dropText.add(t);else kept.push(t);}}
+  let k=0;
+  for(const it of items){
+   if(!it.vis)continue;k++;
+   if(it.type==='img'){
+    const owner=it.isOrig?items.find(t=>t.orig===it):null,hidden=!!owner&&asText&&owner.ghost&&!dropText.has(owner);
+    const hid2=it.isOrig&&!asText?false:hidden;
+    const rid=await addMedia(it.canvas);
+    out.push(`<p:pic><p:nvPicPr>${nv((it.isOrig?'원본 글자 그림 ':'그림 ')+k,hid2)}<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${xfrm(it.x,it.y,it.w,it.h)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`);
+   }else if(it.type==='rect'){
+    const m=Math.min(it.w,it.h),adj=it.radius>0?Math.min(50000,Math.round(it.radius/m*100000)):0;
+    const geom=adj?`<a:prstGeom prst="roundRect"><a:avLst><a:gd name="adj" fmla="val ${adj}"/></a:avLst></a:prstGeom>`:`<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>`;
+    let fill='<a:noFill/>';
+    if(it.grad&&it.grad.stops&&it.grad.stops.length>1){const n=it.grad.stops.length;fill=`<a:gradFill rotWithShape="1"><a:gsLst>${it.grad.stops.map((c,i)=>`<a:gs pos="${Math.round((i+.5)/n*100000)}"><a:srgbClr val="${hex(c)}"/></a:gs>`).join('')}</a:gsLst><a:lin ang="${it.grad.dir==='h'?0:5400000}" scaled="0"/></a:gradFill>`;}
+    else if(it.fill&&it.fill!=='none')fill=`<a:solidFill><a:srgbClr val="${hex(it.fill)}"/></a:solidFill>`;
+    const ln=it.sw>0?`<a:ln w="${Math.max(1,E(it.sw))}"><a:solidFill><a:srgbClr val="${hex(it.stroke)}"/></a:solidFill></a:ln>`:'<a:ln><a:noFill/></a:ln>';
+    out.push(`<p:sp><p:nvSpPr>${nv('네모 박스 '+k,false)}<p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(it.x,it.y,it.w,it.h)}${geom}${fill}${ln}</p:spPr><p:txBody><a:bodyPr rtlCol="0" anchor="ctr"/><a:lstStyle/><a:p><a:endParaRPr lang="ko-KR"/></a:p></p:txBody></p:sp>`);
+   }else if(it.type==='text'){
+    if(dropText.has(it))continue;
+    const hidden=it.ghost&&!asText;
+    const szPt=it.size*f/12700,sz=Math.max(100,Math.round(szPt*100)),spc=Math.round(lsEff(it)*szPt*100),lnPct=Math.round(lhEff(it)/1.2*100000);
+    const face=xe(fontName(it)),al=it.align==='center'?'ctr':it.align==='right'?'r':'l';
+    const rpr=`lang="ko-KR" sz="${sz}" b="${it.bold?1:0}" spc="${spc}" dirty="0"`;
+    const fillx=`<a:solidFill><a:srgbClr val="${hex(it.color)}"/></a:solidFill><a:latin typeface="${face}"/><a:ea typeface="${face}"/><a:cs typeface="${face}"/>`;
+    const paras=String(it.text).split('\n').map(t=>t?`<a:p><a:pPr algn="${al}"><a:lnSpc><a:spcPct val="${lnPct}"/></a:lnSpc></a:pPr><a:r><a:rPr ${rpr}>${fillx}</a:rPr><a:t>${xe(t)}</a:t></a:r></a:p>`:`<a:p><a:pPr algn="${al}"/><a:endParaRPr lang="ko-KR" sz="${sz}"/></a:p>`).join('');
+    out.push(`<p:sp><p:nvSpPr>${nv('글자 '+k+': '+String(it.text).replace(/\s+/g,' ').slice(0,24),hidden)}<p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(it.x,it.y,it.w*1.04,it.h)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" rtlCol="0" anchor="t"><a:noAutofit/></a:bodyPr><a:lstStyle/>${paras}</p:txBody></p:sp>`);
+   }
+  }
+  const NS='xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
+  const HD='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+  const grp='<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/><a:chOff x="0" y="0"/><a:chExt cx="0" cy="0"/></a:xfrm></p:grpSpPr>';
+  const REL='http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  const relFile=a=>HD+`<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${a.join('')}</Relationships>`;
+  const clr=['dk1:000000','lt1:FFFFFF','dk2:44546A','lt2:E7E6E6','accent1:4472C4','accent2:ED7D31','accent3:A5A5A5','accent4:FFC000','accent5:5B9BD5','accent6:70AD47','hlink:0563C1','folHlink:954F72'].map(s=>{const [n,v]=s.split(':');return `<a:${n}><a:srgbClr val="${v}"/></a:${n}>`;}).join('');
+  const theme=HD+`<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Office"><a:themeElements><a:clrScheme name="Office">${clr}</a:clrScheme><a:fontScheme name="Office"><a:majorFont><a:latin typeface="맑은 고딕"/><a:ea typeface="맑은 고딕"/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="맑은 고딕"/><a:ea typeface="맑은 고딕"/><a:cs typeface=""/></a:minorFont></a:fontScheme><a:fmtScheme name="Office"><a:fillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:fillStyleLst><a:lnStyleLst><a:ln w="6350"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="12700"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln><a:ln w="19050"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:ln></a:lnStyleLst><a:effectStyleLst><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle><a:effectStyle><a:effectLst/></a:effectStyle></a:effectStyleLst><a:bgFillStyleLst><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:solidFill><a:schemeClr val="phClr"/></a:solidFill></a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>`;
+  const master=HD+`<p:sldMaster ${NS}><p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg><p:spTree>${grp}</p:spTree></p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/></p:sldLayoutIdLst></p:sldMaster>`;
+  const layout=HD+`<p:sldLayout ${NS} type="blank" preserve="1"><p:cSld name="빈 화면"><p:spTree>${grp}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`;
+  const slide=HD+`<p:sld ${NS}><p:cSld><p:spTree>${grp}${out.join('')}</p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sld>`;
+  const pres=HD+`<p:presentation ${NS} saveSubsetFonts="1"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst><p:sldSz cx="${SW}" cy="${SH}"/><p:notesSz cx="6858000" cy="9144000"/></p:presentation>`;
+  const ct=HD+`<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/><Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/><Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/><Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/><Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/></Types>`;
+  const slideRels=[`<Relationship Id="rId1" Type="${REL}/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>`,...rels];
+  const z={
+   '[Content_Types].xml':u8(ct),
+   '_rels/.rels':u8(relFile([`<Relationship Id="rId1" Type="${REL}/officeDocument" Target="ppt/presentation.xml"/>`])),
+   'ppt/presentation.xml':u8(pres),
+   'ppt/_rels/presentation.xml.rels':u8(relFile([`<Relationship Id="rId1" Type="${REL}/slideMaster" Target="slideMasters/slideMaster1.xml"/>`,`<Relationship Id="rId2" Type="${REL}/slide" Target="slides/slide1.xml"/>`,`<Relationship Id="rId3" Type="${REL}/theme" Target="theme/theme1.xml"/>`])),
+   'ppt/slideMasters/slideMaster1.xml':u8(master),
+   'ppt/slideMasters/_rels/slideMaster1.xml.rels':u8(relFile([`<Relationship Id="rId1" Type="${REL}/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>`,`<Relationship Id="rId2" Type="${REL}/theme" Target="../theme/theme1.xml"/>`])),
+   'ppt/slideLayouts/slideLayout1.xml':u8(layout),
+   'ppt/slideLayouts/_rels/slideLayout1.xml.rels':u8(relFile([`<Relationship Id="rId1" Type="${REL}/slideMaster" Target="../slideMasters/slideMaster1.xml"/>`])),
+   'ppt/slides/slide1.xml':u8(slide),
+   'ppt/slides/_rels/slide1.xml.rels':u8(relFile(slideRels)),
+   'ppt/theme/theme1.xml':u8(theme),
+   ...media
+  };
+  // PNG 는 이미 압축돼 있으니 그대로 담는다
+  const zopt={};for(const k2 of Object.keys(z))zopt[k2]=[z[k2],{level:k2.endsWith('.png')?0:6}];
+  const data=fflate.zipSync(zopt);
+  const blob=new Blob([data],{type:'application/vnd.openxmlformats-officedocument.presentationml.presentation'});
+  await dl(URL.createObjectURL(blob),'편집결과.pptx');
+  msg(`PPT로 저장했습니다. (레이어 ${out.length}개) PPT에서 ‘홈 → 정렬 → 선택 창’을 열면 레이어를 하나씩 고를 수 있습니다.`);
+ }catch(e){console.error(e);msg('PPT 저장 실패: '+(e.message||e));}
+ setBusy(false);
+}
+$('dlPptx').onclick=exportPptx;
 
 window.__t={get items(){return items},get W(){return W},loadFile,get busy(){return busy}};
 </script>

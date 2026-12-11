@@ -88,6 +88,8 @@ progress{width:100%}
  <select id="cmTop" title="복사할 때 투명한 부분을 어떻게 할지 (Ctrl+Shift+C 또는 Alt+C는 반대로 한 번만 복사)"><option value="transparent">복사: 투명 (PPT)</option><option value="hwp">복사: 투명 · 한글용</option><option value="white">복사: 흰색 (한글·워드)</option><option value="bg">복사: 배경색</option></select> <button id="copyAll" disabled title="그림 전체를 이미지로 복사합니다">전체 복사</button>
  <button id="dlPng" disabled>PNG 저장</button>
  <button id="dlHtml" disabled>HTML 저장</button>
+ <select id="pptTxt" title="PPT로 저장할 때 글자를 어떻게 넣을지 (다른 쪽은 숨김 상태로 같이 들어갑니다)"><option value="text">PPT 글자: 편집 가능한 글자</option><option value="orig">PPT 글자: 원본 모양(그림)</option></select>
+ <button id="dlPptx" disabled>PPT 저장</button>
  <button id="more" style="display:none">설정</button>
 </header>
 <main>
@@ -195,7 +197,7 @@ for(const id of ['conf','tol','gap'])$(id).oninput=e=>$(id+'V').textContent=e.ta
 /* ---------- 분석 ---------- */
 $('analyze').onclick=()=>runAnalysis();
 $('more').onclick=()=>document.querySelector('header').classList.toggle('open');
-function setBusy(b){busy=b;if(typeof undoUi==='function')undoUi();for(const id of ['pgPrev','pgNext','pgSel'])if($(id))$(id).disabled=b;for(const id of ['open','analyze','tCut','tDel','tOcr','splitAll','addText','copyAll','dlPng','dlHtml'])$(id).disabled=b||(id!=='open'&&!src);}
+function setBusy(b){busy=b;if(typeof undoUi==='function')undoUi();for(const id of ['pgPrev','pgNext','pgSel'])if($(id))$(id).disabled=b;for(const id of ['open','analyze','tCut','tDel','tOcr','splitAll','addText','copyAll','dlPng','dlHtml','dlPptx'])$(id).disabled=b||(id!=='open'&&!src);}
 async function runAnalysis(){await runAnalysis0();undoReset();}
 async function runAnalysis0(){
  if((!src&&!(docInfo&&docInfo.kind==='pptx'))||busy)return;setBusy(true);clearItems();
