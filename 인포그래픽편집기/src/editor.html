@@ -88,7 +88,7 @@ progress{width:100%}
  <select id="cmTop" title="복사할 때 투명한 부분을 어떻게 할지 (Ctrl+Shift+C 또는 Alt+C는 반대로 한 번만 복사)"><option value="transparent">복사: 투명 (PPT)</option><option value="hwp">복사: 투명 · 한글용</option><option value="white">복사: 흰색 (한글·워드)</option><option value="bg">복사: 배경색</option></select> <button id="copyAll" disabled title="그림 전체를 이미지로 복사합니다">전체 복사</button>
  <button id="dlPng" disabled>PNG 저장</button>
  <button id="dlHtml" disabled>HTML 저장</button>
- <select id="pptTxt" title="PPT로 저장할 때 글자를 어떻게 넣을지 (다른 쪽은 숨김 상태로 같이 들어갑니다)"><option value="text">PPT 글자: 편집 가능한 글자</option><option value="orig">PPT 글자: 원본 모양(그림)</option></select>
+ <select id="pptTxt" title="PPT로 저장할 때 글자를 어떻게 넣을지 (다른 쪽은 숨김 상태로 같이 들어갑니다)"><option value="orig">PPT 글자: 원본 모양 (가장 비슷함)</option><option value="sure">PPT 글자: 확실한 글자만 편집 가능</option><option value="text">PPT 글자: 모든 글자 편집 가능</option></select>
  <button id="dlPptx" disabled>PPT 저장</button>
  <button id="more" style="display:none">설정</button>
 </header>
@@ -399,7 +399,7 @@ function mergeLines(lines){
    return Math.abs(last.x0-l.x0)<lh*.6&&l.y0-last.y1<lh*.55&&l.y0>=last.y0+lh*.5&&Math.abs(lh-h)<lh*.22&&Math.abs((last.stroke||0)-(l.stroke||0))<.045&&g.lines.length<6;});
   if(prev){prev.lines.push(l);}else out.push({lines:[l]});
  }
- return out.map(g=>{const ls=g.lines;return {x0:Math.min(...ls.map(l=>l.x0)),y0:ls[0].y0,x1:Math.max(...ls.map(l=>l.x1)),y1:ls.at(-1).y1,text:ls.map(l=>l.text).join('\n'),n:ls.length,lh:ls.reduce((s,l)=>s+l.y1-l.y0,0)/ls.length};});
+ return out.map(g=>{const ls=g.lines;return {x0:Math.min(...ls.map(l=>l.x0)),y0:ls[0].y0,x1:Math.max(...ls.map(l=>l.x1)),y1:ls.at(-1).y1,text:ls.map(l=>l.text).join('\n'),n:ls.length,conf:Math.min(...ls.map(l=>l.conf??100)),lh:ls.reduce((s,l)=>s+l.y1-l.y0,0)/ls.length};});
 }
 let BOLD_FILL=.25,GAPJOIN=.11;
 const measure=(()=>{const c=mkCanvas(1,1).getContext('2d');return (txt,bold)=>{c.font=`${bold?700:400} 100px ${FONT}`;return c.measureText(txt).width;};})();
@@ -657,7 +657,7 @@ function makeText(b){
  const boxW=Math.ceil(bw*1.12+8);
  const nat=measure(widest,b.bold)*size/100,ng=[...widest].length;
  let ls=ng>1?(bw-nat)/(ng-1)/size:0;ls=clamp(ls,-.12,.5);
- return {id:++uid,type:'text',ls:Math.round(ls*1000)/1000,x:centered?cx-boxW/2:b.x0-1,y:b.y0-(size*1.25-(b.y1-b.y0)/b.n)/2,w:boxW,h:Math.ceil(size*1.25*b.n),text:b.text,size:Math.round(size*10)/10,color:b.color,bold:b.bold,align:centered?'center':'left',name:'글자',vis:true,fill:b.fill};
+ return {id:++uid,type:'text',conf:b.conf??100,ls:Math.round(ls*1000)/1000,x:centered?cx-boxW/2:b.x0-1,y:b.y0-(size*1.25-(b.y1-b.y0)/b.n)/2,w:boxW,h:Math.ceil(size*1.25*b.n),text:b.text,size:Math.round(size*10)/10,color:b.color,bold:b.bold,align:centered?'center':'left',name:'글자',vis:true,fill:b.fill};
 }
 function rebuildBg(holes){
  lastHoles=holes;

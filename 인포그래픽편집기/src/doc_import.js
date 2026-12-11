@@ -292,7 +292,9 @@ async function loadPptxSlide(n){
 async function exportPptx(){
  if(!bgCanvas&&!items.length){msg('먼저 그림을 열어 주세요.');return;}
  if(!window.fflate){msg('압축 라이브러리를 불러오지 못했습니다.');return;}
- const asText=$('pptTxt').value==='text';
+ const pmode=$('pptTxt').value;
+ // 글자 상자를 보이게 할지: 원본 모양이면 모두 숨김, 확실한 글자만이면 인식 신뢰도가 높은 것만, 모두면 전부
+ const showT=t=>!t.ghost||pmode==='text'||(pmode==='sure'&&(t.conf??100)>=85);
  setBusy(true);msg('PPT 파일을 만드는 중…');
  try{
   const SW=12192000,f=SW/W,SH=Math.round(H*f),E=v=>Math.round(v*f);
@@ -316,8 +318,8 @@ async function exportPptx(){
   for(const it of items){
    if(!it.vis)continue;k++;
    if(it.type==='img'){
-    const owner=it.isOrig?items.find(t=>t.orig===it):null,hidden=!!owner&&asText&&owner.ghost&&!dropText.has(owner);
-    const hid2=it.isOrig&&!asText?false:hidden;
+    const owner=it.isOrig?items.find(t=>t.orig===it):null,hidden=!!owner&&owner.ghost&&!dropText.has(owner)&&showT(owner);
+    const hid2=hidden;
     const rid=await addMedia(it.canvas);
     out.push(`<p:pic><p:nvPicPr>${nv((it.isOrig?'원본 글자 그림 ':'그림 ')+k,hid2)}<p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="${rid}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>${xfrm(it.x,it.y,it.w,it.h)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>`);
    }else if(it.type==='rect'){
@@ -330,13 +332,13 @@ async function exportPptx(){
     out.push(`<p:sp><p:nvSpPr>${nv('네모 박스 '+k,false)}<p:cNvSpPr/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(it.x,it.y,it.w,it.h)}${geom}${fill}${ln}</p:spPr><p:txBody><a:bodyPr rtlCol="0" anchor="ctr"/><a:lstStyle/><a:p><a:endParaRPr lang="ko-KR"/></a:p></p:txBody></p:sp>`);
    }else if(it.type==='text'){
     if(dropText.has(it))continue;
-    const hidden=it.ghost&&!asText;
-    const szPt=it.size*f/12700,sz=Math.max(100,Math.round(szPt*100)),spc=Math.round(lsEff(it)*szPt*100),lnPct=Math.round(lhEff(it)/1.2*100000);
+    const hidden=!showT(it);
+    const szPt=it.size*f/12700,sz=Math.max(100,Math.round(szPt*100)),spc=Math.round(lsEff(it)*szPt*100),lnPts=Math.max(100,Math.round(lhEff(it)*szPt*100));
     const face=xe(fontName(it)),al=it.align==='center'?'ctr':it.align==='right'?'r':'l';
     const rpr=`lang="ko-KR" sz="${sz}" b="${it.bold?1:0}" spc="${spc}" dirty="0"`;
     const fillx=`<a:solidFill><a:srgbClr val="${hex(it.color)}"/></a:solidFill><a:latin typeface="${face}"/><a:ea typeface="${face}"/><a:cs typeface="${face}"/>`;
-    const paras=String(it.text).split('\n').map(t=>t?`<a:p><a:pPr algn="${al}"><a:lnSpc><a:spcPct val="${lnPct}"/></a:lnSpc></a:pPr><a:r><a:rPr ${rpr}>${fillx}</a:rPr><a:t>${xe(t)}</a:t></a:r></a:p>`:`<a:p><a:pPr algn="${al}"/><a:endParaRPr lang="ko-KR" sz="${sz}"/></a:p>`).join('');
-    out.push(`<p:sp><p:nvSpPr>${nv('글자 '+k+': '+String(it.text).replace(/\s+/g,' ').slice(0,24),hidden)}<p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(it.x,it.y,it.w*1.04,it.h)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" rtlCol="0" anchor="t"><a:noAutofit/></a:bodyPr><a:lstStyle/>${paras}</p:txBody></p:sp>`);
+    const paras=String(it.text).split('\n').map(t=>t?`<a:p><a:pPr algn="${al}"><a:lnSpc><a:spcPts val="${lnPts}"/></a:lnSpc></a:pPr><a:r><a:rPr ${rpr}>${fillx}</a:rPr><a:t>${xe(t)}</a:t></a:r></a:p>`:`<a:p><a:pPr algn="${al}"/><a:endParaRPr lang="ko-KR" sz="${sz}"/></a:p>`).join('');
+    out.push(`<p:sp><p:nvSpPr>${nv('글자 '+k+': '+String(it.text).replace(/\s+/g,' ').slice(0,24),hidden)}<p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>${xfrm(it.x,it.y,it.w*1.04,it.h)}<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr wrap="none" lIns="0" tIns="0" rIns="0" bIns="0" rtlCol="0" anchor="t"><a:noAutofit/></a:bodyPr><a:lstStyle/>${paras}</p:txBody></p:sp>`);
    }
   }
   const NS='xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
