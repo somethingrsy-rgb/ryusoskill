@@ -89,6 +89,8 @@ main{flex:1;display:flex;min-height:0}
 .item:hover:not(.sel){outline:1px dashed #1a73e8aa}
 .item.sel{outline:2px solid var(--sel)}
 .h{position:absolute;width:10px;height:10px;background:#fff;border:2px solid var(--sel);border-radius:2px;z-index:3}
+.h.touch{background:transparent;border:0!important}
+.h.touch::after{content:'';position:absolute;inset:32%;background:#fff;border:calc(2px / var(--z,1)) solid var(--sel);border-radius:50%;box-shadow:0 0 0 calc(1px / var(--z,1)) #fff}
 #rubber{position:absolute;border:2px dashed #d81b60;background:#d81b6022;display:none;z-index:4;pointer-events:none}
 
 /* 오른쪽 패널 */
@@ -835,9 +837,10 @@ function showSel(){
  for(const m of multi){const me=itemEl(m);if(me)me.classList.add('sel');}
  if(!sel)return;const el=itemEl(sel);if(!el)return;el.classList.add('sel');
  if(el.isContentEditable||multi.size>1)return;
- const s=(matchMedia('(pointer:coarse)').matches?24:10)/zoom;
+ const coarse=matchMedia('(pointer:coarse)').matches,s=(coarse?28:10)/zoom,tiny=coarse&&Math.min(el.offsetWidth,el.offsetHeight)*zoom<96;
  for(const [k,cx,cy] of [['nw',0,0],['n',.5,0],['ne',1,0],['e',1,.5],['se',1,1],['s',.5,1],['sw',0,1],['w',0,.5]]){
-  const h=document.createElement('div');h.className='h';h.dataset.k=k;h.style.cssText=`width:${s}px;height:${s}px;left:calc(${cx*100}% - ${s/2}px);top:calc(${cy*100}% - ${s/2}px);cursor:${k.length===2?(k==='nw'||k==='se'?'nwse':'nesw'):(k==='n'||k==='s'?'ns':'ew')}-resize;border-width:${2/zoom}px`;
+  if(tiny&&k.length===1)continue;
+  const h=document.createElement('div');h.className='h'+(coarse?' touch':'');h.style.setProperty('--z',zoom);h.dataset.k=k;h.style.cssText=`width:${s}px;height:${s}px;left:calc(${cx*100}% - ${s/2}px);top:calc(${cy*100}% - ${s/2}px);cursor:${k.length===2?(k==='nw'||k==='se'?'nwse':'nesw'):(k==='n'||k==='s'?'ns':'ew')}-resize;border-width:${2/zoom}px`;
   el.append(h);
  }
 }
