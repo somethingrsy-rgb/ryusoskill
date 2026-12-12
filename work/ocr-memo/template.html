@@ -149,8 +149,9 @@ dialog::backdrop{background:#0f241fb3}
    <button id="pickBtn"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/></svg>파일 선택</button>
   </div>
   <div class="opts">
-   <label class="opt"><span>인식 언어</span><select id="lang"><option value="kor+eng">한국어 + 영어</option><option value="kor">한국어만</option><option value="eng">영어만</option></select></label>
+   <label class="opt"><span>인식 언어</span><select id="lang"><option value="kor+eng">한국어 + 영어</option><option value="kor">한국어만 (가장 빠름)</option><option value="eng">영어만</option></select></label>
    <label class="chk"><input id="autoRot" type="checkbox" checked><span>방향 자동 맞추기<small>옆으로 눕거나 거꾸로 찍힌 사진을 돌려서 읽습니다</small></span></label>
+   <label class="chk"><input id="noLines" type="checkbox" checked><span>표 선·네모 칸은 빼고 읽기<small>글자와 숫자만 남기고, 표 테두리와 □ 체크 칸은 지웁니다</small></span></label>
    <label class="chk"><input id="enhance" type="checkbox" checked><span>흐린 사진 보정<small>명암을 또렷하게 바꾼 뒤 읽습니다</small></span></label>
    <label class="chk"><input id="pdfText" type="checkbox" checked><span>PDF 안의 글자를 그대로 사용<small>글자가 들어 있는 PDF는 인식 없이 바로 꺼냅니다</small></span></label>
   </div>
@@ -207,54 +208,207 @@ const ICON={
 const b64bytes=id=>{const s=atob($(id).textContent.trim());const u=new Uint8Array(s.length);for(let i=0;i<s.length;i++)u[i]=s.charCodeAt(i);return u;};
 const setMsg=(t,kind='')=>{const m=$('msg');m.textContent=t;m.className=kind;};
 
-/* ---------- OCR 엔진 (파일 안에 내장, 인터넷 사용 안 함) ---------- */
-let worker=null,workerLang='',workerP=null,progressCb=null;
-async function getWorker(lang){
- if(worker&&workerLang===lang)return worker;
- if(workerP&&workerLang===lang)return workerP;
- if(worker){try{await worker.terminate();}catch(e){}worker=null;}
- workerLang=lang;
- workerP=(async()=>{
-  if(!window.Tesseract)throw new Error('글자 인식 엔진을 불러오지 못했습니다');
-  const parts=lang.split('+').map(l=>`"${l}":"${$('b_'+l).textContent.trim()}"`).join(',');
-  const pre=`const __D={${parts}};const __f=self.fetch;self.fetch=(u,...a)=>{u=String(u);if(u.indexOf('offline.local')>=0){const k=Object.keys(__D).find(k=>u.indexOf('/'+k+'.')>=0);return Promise.resolve(new Response(Uint8Array.from(atob(__D[k]),c=>c.charCodeAt(0)),{status:200}));}return __f(u,...a);};\n`;
-  const noop=`const __i=self.importScripts;self.importScripts=(...a)=>{a=a.filter(u=>String(u).indexOf('offline.local/core.js')<0);return a.length?__i(...a):undefined;};\n`;
-  const url=URL.createObjectURL(new Blob([pre,noop,b64bytes('b_core'),'\n;',b64bytes('b_worker')],{type:'text/javascript'}));
-  const w=await Tesseract.createWorker(lang,1,{workerPath:url,workerBlobURL:false,corePath:'https://offline.local/core.js',langPath:'https://offline.local/lang',cacheMethod:'none',gzip:true,
-   logger:m=>{if(m.status==='recognizing text'&&progressCb)progressCb(m.progress);}});
-  worker=w;return w;
- })();
- try{return await workerP;}catch(e){workerP=null;workerLang='';throw e;}
+/* ---------- OCR 엔진 (파일 안에 내장, 인터넷 사용 안 함) ----------
+ * 여러 개의 인식기(worker)를 띄워 파일·쪽을 동시에 읽는다. */
+const POOL_MAX=Math.max(1,Math.min(4,Math.floor((navigator.hardwareConcurrency||2)/2)));
+function workerURL(lang){
+ const parts=lang.split('+').map(l=>`"${l}":"${$('b_'+l).textContent.trim()}"`).join(',');
+ const pre=`const __D={${parts}};const __f=self.fetch;self.fetch=(u,...a)=>{u=String(u);if(u.indexOf('offline.local')>=0){const k=Object.keys(__D).find(k=>u.indexOf('/'+k+'.')>=0);return Promise.resolve(new Response(Uint8Array.from(atob(__D[k]),c=>c.charCodeAt(0)),{status:200}));}return __f(u,...a);};\n`;
+ const noop=`const __i=self.importScripts;self.importScripts=(...a)=>{a=a.filter(u=>String(u).indexOf('offline.local/core.js')<0);return a.length?__i(...a):undefined;};\n`;
+ return URL.createObjectURL(new Blob([pre,noop,b64bytes('b_core'),'\n;',b64bytes('b_worker')],{type:'text/javascript'}));
+}
+async function newWorker(lang){
+ if(!window.Tesseract)throw new Error('글자 인식 엔진을 불러오지 못했습니다');
+ if(typeof WebAssembly!=='object'||!WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,253,98,11])))
+  throw new Error('이 브라우저는 너무 오래되었습니다. 크롬이나 엣지를 최신으로 바꿔 주세요');
+ const box={cb:null};
+ const w=await Tesseract.createWorker(lang,1,{workerPath:workerURL(lang),workerBlobURL:false,corePath:'https://offline.local/core.js',langPath:'https://offline.local/lang',cacheMethod:'none',gzip:true,
+  logger:m=>{if(m.status==='recognizing text'&&box.cb)box.cb(m.progress);}});
+ await w.setParameters({preserve_interword_spaces:'0'});
+ w._box=box;return w;
+}
+/* 언어마다 인식기 묶음을 둔다. 주 언어는 여러 개, 영문 다시 읽기용 'eng'는 하나만 */
+const pools={};let mainLang='';
+function poolOf(lang){return pools[lang]||(pools[lang]={all:[],idle:[],waiters:[],creating:0,max:lang==='eng'&&mainLang!=='eng'?1:POOL_MAX});}
+async function acquire(lang,helper){
+ if(!helper&&lang!==mainLang){                        // 주 언어가 바뀌면 이전 인식기를 정리해 메모리를 돌려준다
+  for(const k in pools){for(const w of pools[k].all)try{w.terminate();}catch(e){}delete pools[k];}
+  mainLang=lang;
+ }
+ const pool=poolOf(lang);
+ if(pool.idle.length)return pool.idle.pop();
+ if(pool.all.length+pool.creating<pool.max){
+  pool.creating++;
+  try{const w=await newWorker(lang);if(pools[lang]!==pool){w.terminate();return acquire(lang,helper);}w._lang=lang;pool.all.push(w);return w;}
+  finally{pool.creating--;}
+ }
+ return new Promise(res=>pool.waiters.push(res));
+}
+function release(w){
+ const pool=pools[w._lang];if(!pool||!pool.all.includes(w))return;
+ const next=pool.waiters.shift();if(next)next(w);else pool.idle.push(w);
+}
+async function recognize(c,lang,onp,helper){
+ const w=await acquire(lang,helper);w._box.cb=onp;
+ try{const r=await w.recognize(c,{},{text:true,blocks:true});return r.data;}
+ finally{w._box.cb=null;release(w);}
 }
 
-/* ---------- 이미지 준비: 방향 보정 · 크기 · 명암 ---------- */
+/* ---------- 이미지 준비: 방향 · 크기 · 명암 · 표 선 지우기 ---------- */
 async function bitmapOf(blob){
  try{return await createImageBitmap(blob,{imageOrientation:'from-image'});}
  catch(e){const u=URL.createObjectURL(blob);const im=new Image();im.src=u;await im.decode();return im;}
 }
-function prepCanvas(src,rot,enhance){
- const sw=src.width,sh=src.height;
- let scale=1;const long=Math.max(sw,sh),short=Math.min(sw,sh);
+/* 글자 크기에 알맞은 해상도로 맞춘다: 너무 크면 느리고, 너무 작으면 못 읽는다 */
+function prepCanvas(src,rot,{enhance=true,lines=true,maxLong=2800}={}){
+ const sw=src.width,sh=src.height,long=Math.max(sw,sh),short=Math.min(sw,sh);
+ let scale=1;
  if(short<900)scale=Math.min(2.5,1400/short);
- if(long*scale>4200)scale=4200/long;
+ if(long*scale>maxLong)scale=maxLong/long;
  const w=Math.round(sw*scale),h=Math.round(sh*scale);
  const c=document.createElement('canvas');const q=rot%180?[h,w]:[w,h];c.width=q[0];c.height=q[1];
  const x=c.getContext('2d',{willReadFrequently:true});
  x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);
  x.translate(c.width/2,c.height/2);x.rotate(rot*Math.PI/180);x.imageSmoothingQuality='high';
  x.drawImage(src,-w/2,-h/2,w,h);x.setTransform(1,0,0,1,0,0);
+ const W=c.width,H=c.height,d=x.getImageData(0,0,W,H),p=d.data,g=new Uint8ClampedArray(W*H),hist=new Uint32Array(256);
+ for(let i=0,j=0;j<g.length;i+=4,j++){const v=(p[i]*299+p[i+1]*587+p[i+2]*114)/1000|0;g[j]=v;hist[v]++;}
  if(enhance){
-  const d=x.getImageData(0,0,c.width,c.height),p=d.data,hist=new Uint32Array(256);
-  for(let i=0;i<p.length;i+=4){const g=(p[i]*299+p[i+1]*587+p[i+2]*114)/1000|0;p[i]=g;hist[g]++;}
-  const n=p.length/4;let lo=0,hi=255,acc=0;
+  const n=g.length;let lo=0,hi=255,acc=0;
   for(;lo<255;lo++){acc+=hist[lo];if(acc>n*.01)break;}acc=0;
   for(;hi>0;hi--){acc+=hist[hi];if(acc>n*.01)break;}
-  const span=Math.max(40,hi-lo);
-  for(let i=0;i<p.length;i+=4){let v=(p[i]-lo)*255/span;v=v<0?0:v>255?255:v;p[i]=p[i+1]=p[i+2]=v;}
-  x.putImageData(d,0,0);
+  const span=Math.max(40,hi-lo);hist.fill(0);
+  for(let j=0;j<g.length;j++){const v=(g[j]-lo)*255/span;g[j]=v;hist[g[j]]++;}
  }
+ const thr=otsu(hist,g.length);
+ if(lines)eraseLines(g,W,H,thr);
+ for(let i=0,j=0;j<g.length;i+=4,j++){p[i]=p[i+1]=p[i+2]=g[j];}
+ x.putImageData(d,0,0);
+ c._gray=g;c._thr=thr;
  return c;
 }
+function otsu(hist,n){
+ let sum=0;for(let i=0;i<256;i++)sum+=i*hist[i];
+ let sB=0,wB=0,best=0,t=128;
+ for(let i=0;i<256;i++){wB+=hist[i];if(!wB)continue;const wF=n-wB;if(!wF)break;sB+=i*hist[i];
+  const mB=sB/wB,mF=(sum-sB)/wF,v=wB*wF*(mB-mF)**2;if(v>best){best=v;t=i;}}
+ return t;
+}
+/* 표 테두리처럼 길게 이어진 가로·세로 선을 지운다. 사진이 조금 기울어도 잡히도록 위아래(좌우) 한 줄씩 함께 본다 */
+function eraseLines(g,W,H,thr){
+ const base=Math.min(W,H),LH=Math.max(40,Math.round(base*.045)),LV=Math.max(40,Math.round(base*.035));
+ const dark=new Uint8Array(W*H);for(let i=0;i<dark.length;i++)dark[i]=g[i]<thr?1:0;
+ const kill=new Uint8Array(W*H);
+ // 선은 길이에 비해 아주 가늘다. 큰 글씨의 가로획(ㅡ)은 굵어서 이 조건을 넘지 못한다.
+ const med=a=>a.sort((p,q)=>p-q)[a.length>>1];
+ const thickH=(y,a,b)=>{const t=[];for(let s=1;s<=7;s++){const x=a+Math.floor((b-a)*s/8);let y0=y-1;while(y0<y+2&&!dark[y0*W+x])y0++;if(y0>y+1)continue;let u=y0,d=y0;while(u>0&&dark[(u-1)*W+x]&&y0-u<80)u--;while(d<H-1&&dark[(d+1)*W+x]&&d-y0<80)d++;t.push(d-u+1);}return t.length?med(t):99;};
+ const thickV=(x,a,b)=>{const t=[];for(let s=1;s<=7;s++){const r=(a+Math.floor((b-a)*s/8))*W;let x0=x-1;while(x0<x+2&&!dark[r+x0])x0++;if(x0>x+1)continue;let l=x0,q=x0;while(l>0&&dark[r+l-1]&&x0-l<80)l--;while(q<W-1&&dark[r+q+1]&&q-x0<80)q++;t.push(q-l+1);}return t.length?med(t):99;};
+ for(let y=1;y<H-1;y++){
+  let start=-1;const r0=(y-1)*W,r1=y*W,r2=(y+1)*W;
+  for(let x=0;x<=W;x++){
+   const on=x<W&&(dark[r0+x]|dark[r1+x]|dark[r2+x]);
+   if(on&&start<0)start=x;
+   else if(!on&&start>=0){if(x-start>=LH&&x-start>=20*thickH(y,start,x))for(let k=start;k<x;k++){kill[r0+k]=1;kill[r1+k]=1;kill[r2+k]=1;}start=-1;}
+  }
+ }
+ for(let x=1;x<W-1;x++){
+  let start=-1;
+  for(let y=0;y<=H;y++){
+   const i=y*W+x,on=y<H&&(dark[i-1]|dark[i]|dark[i+1]);
+   if(on&&start<0)start=y;
+   else if(!on&&start>=0){if(y-start>=LV&&y-start>=20*thickV(x,start,y))for(let k=start;k<y;k++){const j=k*W+x;kill[j-1]=1;kill[j]=1;kill[j+1]=1;}start=-1;}
+  }
+ }
+ for(let i=0;i<g.length;i++)if(kill[i]&&dark[i])g[i]=255;
+}
+
+/* ---------- 인식 결과 다듬기: 네모 칸·선 조각은 빼고 글자와 숫자만 남긴다 ---------- */
+const JUNK=/^[\s|¦‖\[\]{}()<>「」『』【】〔〕〈〉《》_~\-–—=+*#^`'"‘’“”.,:;!?·•○●◎◇◆□■▢▣☐☑☒✓✔×xX/\\]+$/;
+const BOXCH=/^[□■▢▣☐☑☒ㅁ口囗回田日目OoDd0M]{1,3}$/;
+function isBoxWord(wd,c){
+ const {x0,y0,x1,y1}=wd.bbox,w=x1-x0,h=y1-y0;
+ if(w<6||h<6||w>h*1.8||h>w*1.8)return false;
+ const g=c._gray,W=c.width,thr=c._thr,dk=(x,y)=>g[y*W+x]<thr;
+ const rowFill=y=>{let n=0;for(let x=x0;x<x1;x++)if(dk(x,y))n++;return n/w;};
+ const colFill=x=>{let n=0;for(let y=y0;y<y1;y++)if(dk(x,y))n++;return n/h;};
+ const band=(a,b,f)=>{let m=0;for(let i=a;i<b;i++)m=Math.max(m,f(i));return m;};
+ const bh=Math.max(2,Math.round(h*.3)),bw=Math.max(2,Math.round(w*.3));
+ return band(y0,y0+bh,rowFill)>.72&&band(y1-bh,y1,rowFill)>.72&&band(x0,x0+bw,colFill)>.72&&band(x1-bw,x1,colFill)>.72;
+}
+const HAN=/[가-힣]/,JAMO=/^[ㄱ-ㅣ]$/,LATIN=/^[A-Za-z]{1,3}[)\].,]?$/;
+function cleanText(data,c,lang){
+ const out=[],engOK=/eng/.test(lang||'');
+ for(const b of data.blocks||[])for(const par of b.paragraphs||[]){
+  const lines=[];
+  for(const ln of par.lines||[]){
+   if(ln.confidence<35)continue;                                   // 그림자·여백에서 나온 엉터리 줄
+   const ws=(ln.words||[]).filter(wd=>{
+    const t=(wd.text||'').trim();if(!t)return false;
+    if(wd.confidence<20)return false;
+    if(JUNK.test(t))return false;
+    if(JAMO.test(t))return false;                                   // 홀로 떨어진 자모(ㅇ, ㅣ)는 칸·괄호 조각
+    if((BOXCH.test(t)||(t.length<=3&&!HAN.test(t)))&&isBoxWord(wd,c))return false;  // □·☑ 체크 칸
+    if(wd.confidence<25&&!/[가-힣0-9]/.test(t))return false;
+    if(LATIN.test(t)&&wd.confidence<(engOK?55:80))return false;    // 한글 문서에 끼어든 짧은 영문 조각
+    return true;
+   });
+   if(!ws.length)continue;
+   const hs=ws.map(w=>w.bbox.y1-w.bbox.y0).sort((a,b)=>a-b),gh=Math.max(6,hs[hs.length>>1]),lh=Math.max(8,ln.bbox.y1-ln.bbox.y0);let s='';
+   ws.forEach((wd,i)=>{
+    let t=wd.text.trim().replace(/^[|¦\[\]_]+|[|¦\[\]_]+$/g,'');if(!t)return;
+    if(i&&s){
+     const gap=wd.bbox.x0-ws[i-1].bbox.x1;
+     // 한글은 글자마다 떼어 읽히는 일이 많아, 틈이 글자 높이의 0.23배보다 좁으면 붙인다
+     s+=gap>lh*1.6?'    ':(gap<gh*.23&&(HAN.test(t)||HAN.test(ws[i-1].text)))?'':' ';
+    }
+    s+=t;
+   });
+   if(s.trim())lines.push(s.trim());
+  }
+  if(lines.length)out.push(lines.join('\n'));
+ }
+ return out.join('\n\n');
+}
+/* '한국어 + 영어'는 한국어로 읽고, 한글이 적고 자신 없는 줄만 영어로 다시 읽어 더 나은 쪽을 고른다.
+   두 언어를 한꺼번에 읽으면 한글 이름이 영문 조각(zs 등)으로 바뀌는 일이 잦기 때문이다. */
+const mainOf=l=>l==='kor+eng'?'kor':l;
+async function rereadLatin(d,c){
+ const jobs=[];
+ for(const b of d.blocks||[])for(const par of b.paragraphs||[])for(const ln of par.lines||[]){
+  const t=(ln.words||[]).map(w=>w.text).join('').replace(/\s/g,'');
+  if(t.length<3||ln.confidence>=80||(t.match(/[가-힣]/g)||[]).length/t.length>=.5)continue;
+  const {x0,y0,x1,y1}=ln.bbox,pad=Math.max(8,Math.round((y1-y0)*.4));
+  const X=Math.max(0,x0-pad),Y=Math.max(0,y0-pad),w=Math.min(c.width,x1+pad)-X,h=Math.min(c.height,y1+pad)-Y;
+  const k=document.createElement('canvas');k.width=w;k.height=h;k.getContext('2d').drawImage(c,X,Y,w,h,0,0,w,h);
+  jobs.push(recognize(k,'eng',null,true).then(e=>{
+   const ws=[];for(const b2 of e.blocks||[])for(const p2 of b2.paragraphs||[])for(const l2 of p2.lines||[])ws.push(...l2.words);
+   if(!ws.length)return;
+   const conf=ws.reduce((a,w)=>a+w.confidence,0)/ws.length;
+   if(conf<ln.confidence+10)return;
+   for(const w of ws)w.bbox={x0:w.bbox.x0+X,x1:w.bbox.x1+X,y0:w.bbox.y0+Y,y1:w.bbox.y1+Y};
+   ln.words=ws;ln.confidence=conf;
+  }).catch(e=>console.warn(e)));
+ }
+ await Promise.all(jobs);
+}
+async function ocrCanvas(c,lang,onp){
+ const d=await recognize(c,mainOf(lang),onp);
+ if(lang==='kor+eng')await rereadLatin(d,c);
+ return {text:cleanText(d,c,lang),conf:d.confidence||0};
+}
+/* 신뢰도가 낮으면 작게 줄인 그림으로 네 방향을 빠르게 비교한 뒤, 고른 방향만 제대로 읽는다 */
+async function ocrAuto(src,rot,opts,lang,auto,onp){
+ const first={...await ocrCanvas(prepCanvas(src,rot,opts),lang,p=>onp(auto?p*.6:p)),rot};
+ if(!auto||first.conf>=65)return (onp(1),first);
+ const small={...opts,maxLong:1100};let best={rot,conf:-1};
+ const scores=await Promise.all([0,90,180,270].map(d=>(rot+d)%360).map(async r=>({rot:r,conf:(await recognize(prepCanvas(src,r,small),mainOf(lang),null)).confidence||0})));
+ for(const s of scores)if(s.conf>best.conf)best=s;
+ onp(.8);
+ if(best.rot===rot)return (onp(1),first);
+ const r={...await ocrCanvas(prepCanvas(src,best.rot,opts),lang,p=>onp(.8+p*.2)),rot:best.rot};
+ onp(1);return r.conf>=first.conf?r:first;
+}
+const tidy=t=>t.replace(/\r\n?/g,'\n').replace(/[ \t ]+$/gm,'').replace(/\n{3,}/g,'\n\n').trim();
 
 /* ---------- PDF ---------- */
 let pdfReady=false;
@@ -319,68 +473,56 @@ function updateRow(it){
 function removeItem(it){items=items.filter(x=>x!==it);if(it.thumb)URL.revokeObjectURL(it.thumb);rebuildText();render();}
 function rotate(it){it.rot=(it.rot+90)%360;it.manual=true;it.state='wait';it.prog=0;it.text='';rebuildText();render();run();}
 
-/* ---------- 인식 실행 ---------- */
+/* ---------- 인식 실행: 파일과 PDF 쪽을 여러 인식기로 동시에 읽는다 ---------- */
+let runGen=0;
 async function run(){
  if(running)return;running=true;render();
- const lang=$('lang').value,enhance=$('enhance').checked,usePdfText=$('pdfText').checked,auto=$('autoRot').checked;
+ const gen=++runGen;
+ const lang=$('lang').value,usePdfText=$('pdfText').checked,auto=$('autoRot').checked;
+ const opts={enhance:$('enhance').checked,lines:$('noLines').checked};
+ const t0=performance.now();
  try{
-  for(const it of items){
-   if(it.state!=='wait')continue;
-   if(!items.includes(it))continue;
-   it.state='run';it.prog=0;updateRow(it);
-   try{
-    if(it.isPdf){
-     const lib=pdfLib();const doc=await lib.getDocument({data:new Uint8Array(await it.file.arrayBuffer()),isEvalSupported:false}).promise;
-     const pages=[];
-     for(let n=1;n<=doc.numPages;n++){
-      it.page=n;it.prog=0;updateRow(it);setMsg(`${it.name} · ${n}/${doc.numPages}쪽 읽는 중…`);
-      const pg=await doc.getPage(n);let t='';
-      if(usePdfText){t=pdfPageText(await pg.getTextContent());if(t.replace(/\s/g,'').length<15)t='';}
-      if(!t){
-       const vp=pg.getViewport({scale:1});const sc=Math.min(3,2400/Math.max(vp.width,vp.height));
-       const v=pg.getViewport({scale:sc});const c=document.createElement('canvas');c.width=v.width;c.height=v.height;
-       const cx=c.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,c.width,c.height);
-       await pg.render({canvasContext:cx,viewport:v}).promise;
-       if(n===1&&!it.thumb){it.thumb=c.toDataURL('image/jpeg',.6);render();}
-       t=(await ocrAuto(c,0,enhance,lang,auto,p=>{it.prog=p;updateRow(it);})).text;
-      }else if(n===1&&!it.thumb){const v=pg.getViewport({scale:.3});const c=document.createElement('canvas');c.width=v.width;c.height=v.height;await pg.render({canvasContext:c.getContext('2d'),viewport:v}).promise;it.thumb=c.toDataURL('image/jpeg',.6);render();}
-      pages.push(doc.numPages>1?`— ${n}쪽 —\n${t}`:t);
-     }
-     it.page=0;it.text=pages.join('\n\n');
-    }else{
-     setMsg(`${it.name} 읽는 중…`);
-     const bmp=await bitmapOf(it.file);
-     const r=await ocrAuto(bmp,it.rot,enhance,lang,auto&&!it.manual,p=>{it.prog=p;updateRow(it);});
-     it.text=r.text;if(r.rot!==it.rot){it.rot=r.rot;it.autoRotated=true;}
-    }
-    it.text=tidy(it.text);it.state='done';it.prog=1;
-   }catch(e){console.error(e);it.state='err';it.err=(e&&e.message)||String(e);}
-   rebuildText();render();
-  }
+  const todo=items.filter(it=>it.state==='wait');
+  for(const it of todo){it.state='run';it.prog=0;}
+  render();setMsg(`${todo.length}개 파일을 읽는 중…`);
+  await Promise.all(todo.map(it=>readItem(it,{lang,usePdfText,auto,opts}).then(()=>{
+   if(!items.includes(it))return;it.text=tidy(it.text);it.state='done';it.prog=1;
+  },e=>{console.error(e);it.state='err';it.err=(e&&e.message)||String(e);}).finally(()=>{if(gen===runGen){rebuildText();render();}})));
   const done=items.filter(i=>i.state==='done'),errs=items.filter(i=>i.state==='err').length;
+  const secs=((performance.now()-t0)/1000).toFixed(1);
   if(errs)setMsg(`${errs}개 파일을 읽지 못했습니다. 목록에서 이유를 확인하세요.`,'err');
   else if(done.length&&!out.value.trim())setMsg('글자를 찾지 못했습니다. 사진을 돌려보거나 더 밝고 가깝게 찍어 보세요.','err');
-  else if(done.length)setMsg('다 읽었습니다. 잘못 읽은 글자는 고친 뒤 저장하세요.','ok');
+  else if(todo.length)setMsg(`${secs}초 만에 다 읽었습니다. 잘못 읽은 글자는 고친 뒤 저장하세요.`,'ok');
  }finally{running=false;render();}
  if(items.some(i=>i.state==='wait'))run();
 }
-async function ocrCanvas(c,lang,onp){
- const w=await getWorker(lang);progressCb=onp;
- try{const r=await w.recognize(c);return {text:r.data.text||'',conf:r.data.confidence||0};}finally{progressCb=null;}
-}
-/* 인식 신뢰도가 낮으면 90·270·180도로 돌려 보고 가장 잘 읽힌 방향을 고른다 */
-async function ocrAuto(src,rot,enhance,lang,auto,onp){
- let best={...await ocrCanvas(prepCanvas(src,rot,enhance),lang,p=>onp(auto?p*.25:p)),rot};
- if(!auto||best.conf>=70)return (onp(1),best);
- const tries=[90,270,180].map(d=>(rot+d)%360);
- for(let i=0;i<tries.length;i++){
-  const r={...await ocrCanvas(prepCanvas(src,tries[i],enhance),lang,p=>onp(.25+(i+p)*.25)),rot:tries[i]};
-  if(r.conf>best.conf)best=r;
-  if(best.conf>=75)break;
+async function readItem(it,{lang,usePdfText,auto,opts}){
+ if(!it.isPdf){
+  const bmp=await bitmapOf(it.file);
+  const r=await ocrAuto(bmp,it.rot,opts,lang,auto&&!it.manual,p=>{it.prog=p;updateRow(it);});
+  it.text=r.text;if(r.rot!==it.rot){it.rot=r.rot;it.autoRotated=true;}
+  return;
  }
- onp(1);return best;
+ const doc=await pdfLib().getDocument({data:new Uint8Array(await it.file.arrayBuffer()),isEvalSupported:false}).promise;
+ const N=doc.numPages,prog=new Array(N).fill(0),texts=new Array(N).fill('');
+ const tick=()=>{it.prog=prog.reduce((a,b)=>a+b,0)/N;it.page=N>1?prog.filter(v=>v>=1).length+'/'+N:0;updateRow(it);};
+ await Promise.all(Array.from({length:N},async(_,i)=>{
+  const pg=await doc.getPage(i+1);let t='';
+  if(usePdfText){t=pdfPageText(await pg.getTextContent());if(t.replace(/\s/g,'').length<15)t='';}
+  if(!it.thumb&&i===0){const v=pg.getViewport({scale:.3});const c=document.createElement('canvas');c.width=v.width;c.height=v.height;await pg.render({canvasContext:c.getContext('2d'),viewport:v}).promise;it.thumb=c.toDataURL('image/jpeg',.6);render();}
+  if(!t){
+   const w=await acquire(mainOf(lang));release(w);            // 인식기가 빌 때까지 기다렸다가 쪽을 그려 메모리를 아낀다
+   const vp=pg.getViewport({scale:1}),sc=Math.min(3,2800/Math.max(vp.width,vp.height)),v=pg.getViewport({scale:sc});
+   const c=document.createElement('canvas');c.width=v.width;c.height=v.height;
+   const cx=c.getContext('2d');cx.fillStyle='#fff';cx.fillRect(0,0,c.width,c.height);
+   await pg.render({canvasContext:cx,viewport:v}).promise;
+   t=(await ocrAuto(c,0,opts,lang,auto,p=>{prog[i]=p;tick();})).text;
+  }
+  prog[i]=1;tick();
+  texts[i]=N>1?`— ${i+1}쪽 —\n${t}`:t;
+ }));
+ it.page=0;it.text=texts.join('\n\n');
 }
-const tidy=t=>t.replace(/\r\n?/g,'\n').replace(/[ \t ]+$/gm,'').replace(/\n{3,}/g,'\n\n').trim();
 
 /* ---------- 결과 글 ---------- */
 let edited=false,undoText=null;
