@@ -5,6 +5,7 @@ src = (here.parent / '인포그래픽편집기_17.html').read_text(encoding='utf
 eng = pathlib.Path(sys.argv[1]).read_bytes()
 # 빠른 SIMD 엔진(tesseract.js-core 5.1.1 tesseract-core-simd-lstm.wasm.js)
 core = pathlib.Path(sys.argv[2]).read_bytes()
+# 기본 엔진(아이폰·옛 브라우저용): 편집기에 들어 있는 tesseract-core-lstm.wasm.js 5.1.1
 
 def block(start):
     i = src.index(start); j = src.index('</script>', i) + len('</script>'); return src[i:j]
@@ -17,7 +18,7 @@ for k, v in {
     '{{TESS}}': block('<script>/*! For license information please see tesseract.min.js.LICENSE.txt */'),
     '{{PDFJS}}': block('<script>/**\n * @licstart'),
     '{{B_PDFWORKER}}': b64('b_pdfworker'), '{{B_WORKER}}': b64('b_worker'),
-    '{{B_CORE}}': base64.b64encode(core).decode(), '{{B_KOR}}': b64('b_lang'),
+    '{{B_CORE}}': base64.b64encode(core).decode(), '{{B_CORE_PLAIN}}': b64('b_core'), '{{B_KOR}}': b64('b_lang'),
     '{{B_ENG}}': base64.b64encode(eng).decode(),
 }.items():
     assert t.count(k) == 1, k

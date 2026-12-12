@@ -195,6 +195,7 @@ dialog::backdrop{background:#0f241fb3}
 <script type="application/octet-stream" id="b_pdfworker">{{B_PDFWORKER}}</script>
 <script type="application/octet-stream" id="b_worker">{{B_WORKER}}</script>
 <script type="application/octet-stream" id="b_core">{{B_CORE}}</script>
+<script type="application/octet-stream" id="b_core_plain">{{B_CORE_PLAIN}}</script>
 <script type="application/octet-stream" id="b_kor">{{B_KOR}}</script>
 <script type="application/octet-stream" id="b_eng">{{B_ENG}}</script>
 <script>
@@ -214,16 +215,23 @@ const setMsg=(t,kind='')=>{const m=$('msg');m.textContent=t;m.className=kind;};
 // 휴대폰은 메모리가 적어 인식기를 2개까지만 띄운다(하나에 100MB 안팎)
 const IS_PHONE=matchMedia('(pointer:coarse)').matches&&Math.min(screen.width,screen.height)<820;
 const POOL_MAX=Math.max(1,Math.min(IS_PHONE?2:4,Math.floor((navigator.hardwareConcurrency||2)/2)));
+/* 엔진 두 가지: 고속(SIMD)과 기본. 결과는 같지만, 아이폰·아이패드(애플 WebKit)에서는 고속 엔진이
+   글자를 엉뚱하게 읽는 일이 있어 기본 엔진을 쓴다. SIMD를 못 쓰는 옛 브라우저도 기본 엔진으로 돈다. */
+const UA=navigator.userAgent;
+const IS_APPLE=/iP(hone|ad|od)/.test(UA)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1)||(/Safari\//.test(UA)&&!/Chrome|Chromium|CriOS|Edg|Android/.test(UA));
+const HAS_SIMD=typeof WebAssembly==='object'&&WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,253,98,11]));
+const CORE_ID=IS_APPLE||!HAS_SIMD?'b_core_plain':'b_core';
+const VER='12.12c';
+setMsg(`준비되었습니다 · 버전 ${VER} · ${CORE_ID==='b_core'?'고속':'기본'} 엔진`);
 function workerURL(lang){
  const parts=lang.split('+').map(l=>`"${l}":"${$('b_'+l).textContent.trim()}"`).join(',');
  const pre=`const __D={${parts}};const __f=self.fetch;self.fetch=(u,...a)=>{u=String(u);if(u.indexOf('offline.local')>=0){const k=Object.keys(__D).find(k=>u.indexOf('/'+k+'.')>=0);return Promise.resolve(new Response(Uint8Array.from(atob(__D[k]),c=>c.charCodeAt(0)),{status:200}));}return __f(u,...a);};\n`;
  const noop=`const __i=self.importScripts;self.importScripts=(...a)=>{a=a.filter(u=>String(u).indexOf('offline.local/core.js')<0);return a.length?__i(...a):undefined;};\n`;
- return URL.createObjectURL(new Blob([pre,noop,b64bytes('b_core'),'\n;',b64bytes('b_worker')],{type:'text/javascript'}));
+ return URL.createObjectURL(new Blob([pre,noop,b64bytes(CORE_ID),'\n;',b64bytes('b_worker')],{type:'text/javascript'}));
 }
 async function newWorker(lang){
  if(!window.Tesseract)throw new Error('글자 인식 엔진을 불러오지 못했습니다');
- if(typeof WebAssembly!=='object'||!WebAssembly.validate(new Uint8Array([0,97,115,109,1,0,0,0,1,5,1,96,0,1,123,3,2,1,0,10,10,1,8,0,65,0,253,15,253,98,11])))
-  throw new Error('이 브라우저는 너무 오래되었습니다. 크롬이나 엣지를 최신으로 바꿔 주세요');
+ if(typeof WebAssembly!=='object')throw new Error('이 브라우저는 너무 오래되었습니다. 크롬이나 엣지를 최신으로 바꿔 주세요');
  const box={cb:null};
  const w=await Tesseract.createWorker(lang,1,{workerPath:workerURL(lang),workerBlobURL:false,corePath:'https://offline.local/core.js',langPath:'https://offline.local/lang',cacheMethod:'none',gzip:true,
   logger:m=>{if(m.status==='recognizing text'&&box.cb)box.cb(m.progress);}});
