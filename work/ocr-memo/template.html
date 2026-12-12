@@ -64,6 +64,7 @@ main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(300px,380px) 
 .src-actions button{flex:1}
 #camBtn{display:none}
 @media(pointer:coarse){#camBtn{display:inline-flex}}
+@media(pointer:coarse) and (max-width:820px){#drop{display:none}}
 .opts{display:grid;gap:10px;padding:14px 16px;border-bottom:1px solid var(--line)}
 .opt{display:flex;align-items:center;gap:8px;font-size:14px}
 .opt>span:first-child{width:72px;color:var(--muted);font-size:13px;flex:none}
@@ -210,7 +211,9 @@ const setMsg=(t,kind='')=>{const m=$('msg');m.textContent=t;m.className=kind;};
 
 /* ---------- OCR 엔진 (파일 안에 내장, 인터넷 사용 안 함) ----------
  * 여러 개의 인식기(worker)를 띄워 파일·쪽을 동시에 읽는다. */
-const POOL_MAX=Math.max(1,Math.min(4,Math.floor((navigator.hardwareConcurrency||2)/2)));
+// 휴대폰은 메모리가 적어 인식기를 2개까지만 띄운다(하나에 100MB 안팎)
+const IS_PHONE=matchMedia('(pointer:coarse)').matches&&Math.min(screen.width,screen.height)<820;
+const POOL_MAX=Math.max(1,Math.min(IS_PHONE?2:4,Math.floor((navigator.hardwareConcurrency||2)/2)));
 function workerURL(lang){
  const parts=lang.split('+').map(l=>`"${l}":"${$('b_'+l).textContent.trim()}"`).join(',');
  const pre=`const __D={${parts}};const __f=self.fetch;self.fetch=(u,...a)=>{u=String(u);if(u.indexOf('offline.local')>=0){const k=Object.keys(__D).find(k=>u.indexOf('/'+k+'.')>=0);return Promise.resolve(new Response(Uint8Array.from(atob(__D[k]),c=>c.charCodeAt(0)),{status:200}));}return __f(u,...a);};\n`;
